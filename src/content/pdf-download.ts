@@ -20,14 +20,7 @@ import {
   loadCjkVfs,
   loadJetendardVfs,
 } from '../export/fonts/jetendard';
-import {
-  collectUnsupportedChars,
-  PDF_CJK_FONT,
-  PDF_FONT,
-  pdfFilename,
-  toPdfDocDefinition,
-  usesCjkFont,
-} from '../export/pdf';
+import { PDF_CJK_FONT, PDF_FONT, pdfFilename, preparePdf } from '../export/pdf';
 import type { Conversation } from '../core/conversation';
 
 // Register the font once per page. pdfmake accumulates vfs/font entries globally, so
@@ -99,15 +92,8 @@ async function registerFonts(): Promise<void> {
  */
 export async function downloadPdf(conversation: Conversation, now: Date): Promise<string[]> {
   await ensureFontsRegistered();
-  const docDefinition = toPdfDocDefinition(conversation);
-  if (usesCjkFont(docDefinition)) await ensureCjkFontsRegistered();
-  // Collect BEFORE createPdf: pdfmake mutates the definition it is handed, hanging its
-  // own layout state off the nodes (`_inlines`, `_margin`, injected `listMarker` nodes
-  // that carry their own `text`, and an `item.font` back-reference into fontkit). The
-  // collector documents its input as the definition this module built, so read it while
-  // that is still what it is — walking pdfmake's internals could report characters the
-  // user never typed, or follow a cyclic font graph.
-  const unsupported = collectUnsupportedChars(docDefinition);
-  await pdfMake.createPdf(docDefinition).download(pdfFilename(conversation, now));
+  const { definition, needsCjk, unsupported } = preparePdf(conversation);
+  if (needsCjk) await ensureCjkFontsRegistered();
+  await pdfMake.createPdf(definition).download(pdfFilename(conversation, now));
   return unsupported;
 }

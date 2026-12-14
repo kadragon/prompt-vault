@@ -94,18 +94,20 @@ const STYLES: TDocumentDefinitions['styles'] = {
   tableHeader: { bold: true },
 };
 
-/**
- * Map a Conversation into a pdfmake document definition. Deterministic: the same
- * Conversation always yields a deep-equal object.
- */
-export function toPdfDocDefinition(conversation: Conversation): TDocumentDefinitions {
+/** Snapshot the font requirements and warnings before pdfmake mutates the definition. */
+export function preparePdf(conversation: Conversation): {
+  definition: TDocumentDefinitions;
+  needsCjk: boolean;
+  unsupported: string[];
+} {
   const content: Content[] = [{ text: stripNewlines(conversation.title), style: 'title' }];
   for (const message of conversation.messages) {
     content.push({ text: ROLE_LABEL[message.role], style: 'role' });
     content.push(...renderMarkdown(message.content));
   }
-  return {
-    content: withFontRouting(content),
+  const { routed, needsCjk } = withFontRouting(content);
+  const definition: TDocumentDefinitions = {
+    content: routed,
     defaultStyle: {
       font: PDF_FONT,
       fontSize: 10,
@@ -116,6 +118,7 @@ export function toPdfDocDefinition(conversation: Conversation): TDocumentDefinit
     styles: STYLES,
     pageMargins: [40, 40, 40, 40],
   };
+  return { definition, needsCjk, unsupported: collectUnsupportedChars(definition) };
 }
 
 /**
@@ -141,9 +144,12 @@ export function pdfFilename(conversation: Conversation, now: Date): string {
 // loaded anyway, and the second pass keeps every character it can draw — `※注意` stays
 // `※注意` beside the kana instead of folding to `*注意`. A document the first pass leaves
 // CJK-free (a Korean chat with one `※`) keeps the substitutions and never names the face.
-function withFontRouting<T>(content: T): T {
+function withFontRouting(content: Content[]) {
   const substituted = withCharFallbacks(content, undefined);
-  return namesCjkFont(substituted) ? withCharFallbacks(content, keepForCjk) : substituted;
+  // Every replacement is drawable by Jetendard. Any CJK run here came from
+  // unmodified text and still needs that face when we keep additional symbols.
+  const needsCjk = namesCjkFont(substituted);
+  return { routed: needsCjk ? withCharFallbacks(content, keepForCjk) : substituted, needsCjk };
 }
 
 function keepForCjk(char: string): boolean {
@@ -213,11 +219,6 @@ function fontRuns(text: string): FontRun[] {
   return runs.length > 0 ? runs : [{ text: '', cjk: false }];
 }
 
-/** Whether the built document names PDF_CJK_FONT anywhere, so the CJK faces must be loaded. */
-export function usesCjkFont(doc: TDocumentDefinitions): boolean {
-  return namesCjkFont(doc.content);
-}
-
 function namesCjkFont(node: unknown): boolean {
   if (Array.isArray(node)) return node.some(namesCjkFont);
   if (node === null || typeof node !== 'object') return false;
@@ -235,7 +236,7 @@ function namesCjkFont(node: unknown): boolean {
  * ./pdf-charmap, not what the source text happened to contain. Pure and DOM-free like
  * the rest of this module: it reports, it does not mutate.
  */
-export function collectUnsupportedChars(doc: TDocumentDefinitions): string[] {
+function collectUnsupportedChars(doc: TDocumentDefinitions): string[] {
   const found = new Set<string>();
   collectFrom(doc.content, found);
   return [...found].sort();

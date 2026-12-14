@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { conversation } from '../fixtures/conversation';
 import {
   CJK_BOLD_VFS_KEY,
@@ -16,6 +17,7 @@ const stubs = vi.hoisted(() => ({
   loadCjkVfs: vi.fn(),
   addVirtualFileSystem: vi.fn(),
   addFonts: vi.fn(),
+  createPdf: vi.fn(),
   download: vi.fn(),
 }));
 
@@ -23,7 +25,7 @@ vi.mock('pdfmake/build/pdfmake', () => ({
   default: {
     addVirtualFileSystem: stubs.addVirtualFileSystem,
     addFonts: stubs.addFonts,
-    createPdf: () => ({ download: stubs.download }),
+    createPdf: stubs.createPdf,
   },
 }));
 
@@ -45,6 +47,7 @@ async function freshDownloadPdf(): Promise<typeof import('../../src/content/pdf-
 
 beforeEach(() => {
   for (const stub of Object.values(stubs)) stub.mockReset();
+  stubs.createPdf.mockReturnValue({ download: stubs.download });
   stubs.download.mockResolvedValue(undefined);
 });
 
@@ -111,6 +114,17 @@ describe('downloadPdf font registration', () => {
 
     expect(stubs.loadJetendardVfs).toHaveBeenCalledTimes(2);
     expect(stubs.download).toHaveBeenCalledTimes(1);
+  });
+
+  it('captures warnings before pdfmake mutates the document', async () => {
+    stubs.loadJetendardVfs.mockResolvedValue({ [JETENDARD_VFS_KEY]: 'AAA' });
+    stubs.createPdf.mockImplementationOnce((doc: TDocumentDefinitions) => {
+      doc.content = [{ text: 'layout marker ✅' }];
+      return { download: stubs.download };
+    });
+    const downloadPdf = await freshDownloadPdf();
+    expect(await downloadPdf({ ...CONVERSATION, title: '😀' }, NOW)).toEqual(['😀']);
+    expect(stubs.download).toHaveBeenCalledOnce();
   });
 
   it('reports the undrawable characters of the document it saved', async () => {

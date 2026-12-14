@@ -6,11 +6,10 @@ import { htmlToMarkdown } from '../../src/core/html-to-markdown';
 import type { Conversation } from '../../src/core/conversation';
 import { conversation } from '../fixtures/conversation';
 import {
-  collectUnsupportedChars,
   PDF_FONT,
   PDF_FONT_FEATURES,
   pdfFilename,
-  toPdfDocDefinition,
+  preparePdf,
 } from '../../src/export/pdf';
 
 // fontkit ships no type declarations, so it is required untyped and narrowed here.
@@ -33,7 +32,7 @@ const glyphNames = (text: string, features?: unknown): string[] =>
 // The content array is typed as Content (a broad union); tests know each node we
 // emit is a text node, so narrow to read `.text`/`.style`.
 function nodes(c: Conversation): Array<{ text?: unknown; style?: unknown; margin?: unknown }> {
-  const content = toPdfDocDefinition(c).content;
+  const content = preparePdf(c).definition.content;
   return content as Array<{ text?: unknown; style?: unknown; margin?: unknown }>;
 }
 
@@ -44,9 +43,9 @@ function proseRuns(body: string): Array<{ text: string; style?: string }> {
   return prose?.text as Array<{ text: string; style?: string }>;
 }
 
-describe('toPdfDocDefinition', () => {
+describe('preparePdf', () => {
   it('uses the embedded Jetendard font as the default style', () => {
-    const def = toPdfDocDefinition(conversation());
+    const { definition: def } = preparePdf(conversation());
     expect(def.defaultStyle).toMatchObject({ font: PDF_FONT });
   });
 
@@ -115,7 +114,7 @@ describe('toPdfDocDefinition', () => {
   });
 
   it('gives the inline-code style the same tint as the fenced code block', () => {
-    const styles = toPdfDocDefinition(conversation()).styles as Record<
+    const styles = preparePdf(conversation()).definition.styles as Record<
       string,
       { background?: string }
     >;
@@ -218,7 +217,7 @@ describe('toPdfDocDefinition', () => {
   });
 
   it('carries the ligature-disabling features on the default style', () => {
-    expect(toPdfDocDefinition(conversation()).defaultStyle).toMatchObject({
+    expect(preparePdf(conversation()).definition.defaultStyle).toMatchObject({
       fontFeatures: PDF_FONT_FEATURES,
     });
   });
@@ -233,13 +232,13 @@ describe('toPdfDocDefinition', () => {
   });
 
   it('renders a title-only document when there are no messages', () => {
-    const content = toPdfDocDefinition(conversation({ title: 'Empty', messages: [] })).content;
+    const content = preparePdf(conversation({ title: 'Empty', messages: [] })).definition.content;
     expect(content).toEqual([{ text: 'Empty', style: 'title' }]);
   });
 
   it('is deterministic — same conversation yields a deep-equal definition', () => {
     const c = conversation();
-    expect(toPdfDocDefinition(c)).toEqual(toPdfDocDefinition(c));
+    expect(preparePdf(c)).toEqual(preparePdf(c));
   });
 });
 
@@ -340,51 +339,48 @@ describe('pdfFilename', () => {
   });
 });
 
-describe('collectUnsupportedChars', () => {
-  // The reproducing test for the tofu-box bug: before this function existed, a
-  // conversation made of these characters exported as a page of empty boxes with
-  // nothing anywhere to say so (AGENTS.md #4).
+describe('PDF glyph warnings', () => {
   it('reports the characters no embedded face can draw', () => {
     // Kana and common hanzi render from the CJK face now; an emoji, a dingbat and an
     // Extension B ideograph outside the subset still do not.
-    const def = toPdfDocDefinition(
+    const { unsupported } = preparePdf(
       conversation({ messages: [{ role: 'assistant', content: 'kana あ ア emoji 😀 han 中 rare 𠮷 mark ✅' }] }),
     );
-    expect(collectUnsupportedChars(def)).toEqual(['✅', '😀', '𠮷']);
+    expect(unsupported).toEqual(['✅', '😀', '𠮷']);
   });
 
   it('reports nothing for a conversation the font fully covers', () => {
-    const def = toPdfDocDefinition(
+    const { unsupported } = preparePdf(
       conversation({ title: '냉장고 설정', messages: [{ role: 'user', content: 'LG → 약 · 중 ±1' }] }),
     );
-    expect(collectUnsupportedChars(def)).toEqual([]);
+    expect(unsupported).toEqual([]);
   });
 
   it('ignores characters ./pdf-charmap already substitutes away', () => {
     // `℃` and `※` have no glyph, but the exporter rewrites them to `°C` and `*`
     // before this runs — warning about them would point at text that renders fine.
-    const def = toPdfDocDefinition(
+    const { unsupported } = preparePdf(
       conversation({ messages: [{ role: 'user', content: '온도 -1.0℃ ※ 참고' }] }),
     );
-    expect(collectUnsupportedChars(def)).toEqual([]);
+    expect(unsupported).toEqual([]);
   });
 
   it('finds undrawable characters in the title and in nested nodes', () => {
     // Prose runs, code blocks, list items and table cells all nest arbitrarily deep,
     // so a walk that only read the top level would under-report.
-    const def = toPdfDocDefinition(
+    const { unsupported } = preparePdf(
       conversation({
         title: '✅',
         messages: [{ role: 'user', content: '| 𠮷 |\n| --- |\n| 中 |\n\n- 😀\n\n```\n🙂\n```' }],
       }),
     );
-    expect(collectUnsupportedChars(def)).toEqual(['✅', '😀', '🙂', '𠮷']);
+    expect(unsupported).toEqual(['✅', '😀', '🙂', '𠮷']);
   });
 
   it('deduplicates and sorts, so one repeated character is reported once', () => {
-    const def = toPdfDocDefinition(
+    const { unsupported } = preparePdf(
       conversation({ messages: [{ role: 'user', content: '😀 😀 😀 ✅' }] }),
     );
-    expect(collectUnsupportedChars(def)).toEqual(['✅', '😀']);
+    expect(unsupported).toEqual(['✅', '😀']);
   });
 });
