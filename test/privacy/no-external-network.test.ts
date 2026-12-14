@@ -86,7 +86,7 @@ function collectFiles(absDir: string, match: RegExp): string[] {
 // along with the surrounding literal, so a call inside it (`` `${fetch(x)}` ``) is
 // NOT flagged. Descending into interpolation needs brace-nesting parsing — a
 // semantic escape this static tripwire is deliberately not meant to resist (see
-// the finding note in docs / the CodeQL data-flow option in backlog.md). Regex
+// the finding note in docs / the CodeQL data-flow option in the `task-queue` GitHub issues). Regex
 // literals are treated as normal code, so a forbidden token inside one over-reports
 // (safe direction).
 function stripCommentsAndStrings(source: string): string {

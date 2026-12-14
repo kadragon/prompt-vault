@@ -1207,7 +1207,7 @@ function unreadableExchangeError(): ExtractionError {
  * fine, only the panel's own document is left behind), and a generated image leaves it EMPTY,
  * which falls to `unreadableExchangeError` instead — so the never-clearing retry advice this
  * function exists to avoid is exactly what that shape currently produces. Fixing that is a
- * behaviour change, tracked in backlog.md. See docs/live-dom-verification.md → Gemini →
+ * behaviour change, tracked in a `task-queue` GitHub issue. See docs/live-dom-verification.md → Gemini →
  * 2026-07-29. Which shapes, if any, DO render no container at all remains unmeasured.
  */
 function unreadableResponseError(): ExtractionError {
