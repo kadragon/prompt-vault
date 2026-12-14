@@ -340,9 +340,6 @@ describe('pdfFilename', () => {
 });
 
 describe('PDF glyph warnings', () => {
-  // The reproducing test for the tofu-box bug: before warnings existed, a
-  // conversation made of these characters exported as a page of empty boxes with
-  // nothing anywhere to say so (AGENTS.md #4).
   it('reports the characters no embedded face can draw', () => {
     // Kana and common hanzi render from the CJK face now; an emoji, a dingbat and an
     // Extension B ideograph outside the subset still do not.
