@@ -442,11 +442,16 @@ describe('syncButtons on a Project home page', () => {
     expect(doc.querySelectorAll(`#${CONTAINER_ID} button`).length).toBe(1);
   });
 
-  it('is idempotent — repeated calls keep a single trigger', () => {
+  it('moves the same trigger back to the front when the project list re-renders around it', () => {
     const doc = docWithProjectSection();
     syncButtons(doc, PROJECT_URL);
+    const section = doc.querySelector('section')!;
+    const trigger = doc.getElementById(CONTAINER_ID);
+    section.prepend(doc.createElement('h2'));
+
     syncButtons(doc, PROJECT_URL);
     syncButtons(doc, PROJECT_URL);
+    expect(section.firstElementChild).toBe(trigger);
     expect(doc.querySelectorAll(`#${CONTAINER_ID}`).length).toBe(1);
   });
 

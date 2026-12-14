@@ -83,7 +83,7 @@ const FORMATS: ReadonlyArray<FormatSpec> = [
 const PLACEMENT_ATTR = 'data-prompt-vault-placement';
 
 // All three tracks share `CONTAINER_ID`, so the container alone cannot say which page's
-// trigger it is. The track is stamped beside the placement so each `sync*` can recognize a
+// trigger it is. The track is stamped beside the placement so `syncToolbar` can recognize a
 // container left over from the page the SPA just navigated away from and replace it, rather
 // than re-positioning the previous track's trigger into the new page's mount. Without it the
 // invariant is held only by the bootstrap calling `removeButtons` on an href change.
@@ -657,41 +657,32 @@ export interface SyncOptions {
 }
 
 /**
- * Mount / refresh the export buttons for the current page. Idempotent — safe to
- * call on every navigation tick:
- * - Not a conversation page → remove any mounted buttons.
- * - Conversation page with the provider's header bar present → inject there so the
- *   buttons blend inline with the native Share control.
- * - Header bar absent AND `allowOverlayFallback` → inject a non-overlapping overlay
- *   so the feature still works and never covers Share.
- * - A fallback overlay already mounted but the header bar has since appeared → swap
- *   the overlay out for the native placement so it blends after a late header render.
- * - Native buttons already mounted → re-assert their position, since the Share anchor
- *   may have rendered (or moved) after our first mount in a staged SPA header render.
- * - Otherwise already correctly placed → nothing.
- *
- * Re-injection: when ChatGPT's SPA re-renders the header it drops our node, so the
- * `getElementById` check goes null and the next tick re-injects.
+ * Sync the current page's control on each navigation tick. Both list triggers
+ * require bulk export, so skip their mount queries entirely when it is off.
  */
 export function syncButtons(doc: Document, href: string, { allowOverlayFallback = false }: SyncOptions = {}): void {
   if (isConversationPage(href)) {
     syncConversationButtons(doc, href, allowOverlayFallback);
-  } else if (isProjectPage(href)) {
-    syncProjectTrigger(doc, href, allowOverlayFallback);
-  } else if (isRecentsPage(href)) {
-    syncRecentsTrigger(doc, href, allowOverlayFallback);
+  } else if (cachedSettings.bulk && isProjectPage(href)) {
+    const adapter = pickProjectAdapter(href);
+    syncToolbar(doc, allowOverlayFallback, {
+      track: 'project',
+      mount: adapter?.projectToolbarMount?.(doc) ?? null,
+      buttonClass: adapter?.projectToolbarButtonClass,
+      create: (d, placement, buttonClass) =>
+        createProjectTrigger(d, placement, buttonClass, adapter?.projectTriggerAriaLabel),
+    });
+  } else if (cachedSettings.bulk && isRecentsPage(href)) {
+    const adapter = pickRecentsAdapter(href);
+    syncToolbar(doc, allowOverlayFallback, {
+      track: 'recents',
+      mount: adapter?.recentsToolbarMount?.(doc) ?? null,
+      buttonClass: adapter?.recentsToolbarButtonClass,
+      create: createRecentsTrigger,
+    });
   } else {
     removeButtons(doc);
   }
-}
-
-/**
- * Whether a mounted container belongs to a different track than the one being synced. A
- * container with no stamp at all is treated as stale too: it can only come from a build that
- * predates the attribute, and re-mounting is cheap next to leaving the wrong trigger in place.
- */
-function isStaleTrack(existing: Element, track: Track): boolean {
-  return existing.getAttribute(TRACK_ATTR) !== track;
 }
 
 /** Mount/refresh the per-conversation export toolbar (format buttons + bulk icon). */
@@ -710,122 +701,47 @@ function syncConversationButtons(doc: Document, href: string, allowOverlayFallba
     return;
   }
 
-  const existing = doc.getElementById(CONTAINER_ID);
-  if (existing) {
-    const isOverlay = existing.getAttribute(PLACEMENT_ATTR) === 'overlay';
-    if (isStaleTrack(existing, 'conversation')) {
-      // Left over from the page the SPA navigated away from: drop it and mount fresh,
-      // rather than re-positioning another track's trigger into this page's mount.
-      existing.remove();
-    } else if (isOverlay && mount) {
-      // Upgrade the fallback overlay to the now-available native bar.
-      existing.remove();
-    } else {
-      // Already natively placed: re-assert the position in case the Share anchor
-      // rendered after our first mount (staged SPA header render), so the buttons
-      // don't get stranded away from Share's left. No-op when already correct.
-      if (!isOverlay && mount) positionBeforeAnchor(existing, mount, anchor);
-      return;
-    }
-  }
-
   // Bulk export needs BOTH members — the same pair `openBulkExport` requires — so an
   // adapter implementing only one never gets the icon.
   const bulkSupported =
     typeof adapter?.listConversations === 'function' && typeof adapter?.openConversation === 'function';
 
-  if (mount) {
-    positionBeforeAnchor(
-      createButtons(doc, 'native', adapter?.toolbarButtonClass, bulkSupported),
-      mount,
-      anchor,
-    );
-  } else if (allowOverlayFallback) {
-    doc.body.appendChild(createButtons(doc, 'overlay', undefined, bulkSupported));
-  }
-}
-
-/**
- * Mount/refresh the Project home page's single "Download all" trigger. Mirrors the
- * conversation-toolbar sync (overlay grace, overlay→native upgrade), but the native
- * mount is the project's conversation-list section (the trigger is prepended into it)
- * rather than a header bar with a Share anchor.
- */
-function syncProjectTrigger(doc: Document, href: string, allowOverlayFallback: boolean): void {
-  const adapter = pickProjectAdapter(href);
-  syncListTrigger(doc, allowOverlayFallback, {
-    resolveMount: () => adapter?.projectToolbarMount?.(doc) ?? null,
-    buttonClass: adapter?.projectToolbarButtonClass,
-    create: (d, placement, buttonClass) =>
-      createProjectTrigger(d, placement, buttonClass, adapter?.projectTriggerAriaLabel),
-    track: 'project',
+  syncToolbar(doc, allowOverlayFallback, {
+    track: 'conversation',
+    mount,
+    anchor,
+    buttonClass: adapter?.toolbarButtonClass,
+    create: (d, placement, buttonClass) => createButtons(d, placement, buttonClass, bulkSupported),
   });
 }
 
-/**
- * Mount/refresh the full-history page's "Download all" trigger. Same shape as the project
- * trigger — only the adapter members and the trigger's accessible name differ.
- */
-function syncRecentsTrigger(doc: Document, href: string, allowOverlayFallback: boolean): void {
-  const adapter = pickRecentsAdapter(href);
-  syncListTrigger(doc, allowOverlayFallback, {
-    resolveMount: () => adapter?.recentsToolbarMount?.(doc) ?? null,
-    buttonClass: adapter?.recentsToolbarButtonClass,
-    create: createRecentsTrigger,
-    track: 'recents',
-  });
-}
-
-/** The per-track pieces `syncListTrigger` varies over. */
-interface ListTriggerSpec {
-  /**
-   * Deferred, not a resolved element: this runs on every navigation poll tick, and with the
-   * bulk setting off the trigger is never mounted — so the adapter's DOM query must not be
-   * paid at all in that case.
-   */
-  resolveMount: () => Element | null;
+interface ToolbarSpec {
+  track: Track;
+  mount: Element | null;
+  anchor?: Element | null;
   buttonClass: string | undefined;
   create: (doc: Document, placement: 'native' | 'overlay', buttonClass?: string) => HTMLDivElement;
-  /** Which track this sync owns, so a container stamped with another one is recognized as stale. */
-  track: Track;
 }
 
-function syncListTrigger(
+function syncToolbar(
   doc: Document,
   allowOverlayFallback: boolean,
-  { resolveMount, buttonClass, create, track }: ListTriggerSpec,
+  { track, mount, anchor = null, buttonClass, create }: ToolbarSpec,
 ): void {
-  // The "bulk" toolbar setting governs bulk-export UI overall; when the user has turned
-  // it off, hide this trigger too (not just the per-conversation bulk icon), so the
-  // setting behaves consistently across pages rather than silently ignoring it here.
-  if (!cachedSettings.bulk) {
-    removeButtons(doc);
-    return;
-  }
-
-  const mount = resolveMount();
-
-  const existing = doc.getElementById(CONTAINER_ID);
-  if (existing) {
-    const isOverlay = existing.getAttribute(PLACEMENT_ATTR) === 'overlay';
-    if (isStaleTrack(existing, track)) {
-      // Another track's container (or this one's on the previous page): drop it and mount
-      // fresh, so a `/chat/<id>` toolbar is never prepended into the list section.
-      existing.remove();
-    } else if (isOverlay && mount) {
-      // Upgrade the fallback overlay to the now-available native section.
-      existing.remove();
-    } else {
-      // Native and already placed: re-assert it as the section's first child in case
-      // the list re-rendered around it. No-op when already correct.
-      if (!isOverlay && mount && mount.firstElementChild !== existing) mount.prepend(existing);
-      return;
-    }
+  let container = doc.getElementById(CONTAINER_ID);
+  // Replace a previous track's control (including an unstamped one) or upgrade
+  // an overlay once the native mount appears. Otherwise preserve the node.
+  if (
+    container &&
+    (container.getAttribute(TRACK_ATTR) !== track || (mount && container.getAttribute(PLACEMENT_ATTR) === 'overlay'))
+  ) {
+    container.remove();
+    container = null;
   }
 
   if (mount) {
-    mount.prepend(create(doc, 'native', buttonClass));
-  } else if (allowOverlayFallback) {
+    positionBeforeAnchor(container ?? create(doc, 'native', buttonClass), mount, anchor);
+  } else if (!container && allowOverlayFallback) {
     doc.body.appendChild(create(doc, 'overlay'));
   }
 }
