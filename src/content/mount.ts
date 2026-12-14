@@ -723,7 +723,6 @@ interface ToolbarSpec {
   create: (doc: Document, placement: 'native' | 'overlay', buttonClass?: string) => HTMLDivElement;
 }
 
-/** Keep one control across ticks, even when the SPA renders its mount or anchor late. */
 function syncToolbar(
   doc: Document,
   allowOverlayFallback: boolean,
