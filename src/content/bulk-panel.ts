@@ -431,27 +431,21 @@ function renderSelection(
     refreshExport();
   });
 
-  // A batch, once started, owns the modal for good — its controls never re-enable and
-  // it drives `status`. A "Load more" that is still in flight when Export is clicked
-  // must therefore NOT touch the UI when it settles (see `loadMore`), so both paths
-  // read this shared flag.
+  const appendConversations = (updated: SidebarConversation[]) => {
+    const before = shown.length;
+    for (const conversation of updated) appendRow(conversation);
+    const grew = shown.length > before;
+    if (grew) {
+      syncSelectAll();
+      refreshExport();
+    }
+    return { grew, total: shown.length };
+  };
+
+  // Export owns the modal from the click through the final summary.
   let batchStarted = false;
-  // Panel-lifetime, so a second Load more click still knows the first one ended in doubt.
-  const doubt = { reported: false, rateLimited: false };
   if (loadMoreBtn) {
-    loadMoreBtn.addEventListener('click', () => {
-      void loadMore({
-        loadMoreBtn,
-        appendRow,
-        shown,
-        refreshExport,
-        syncSelectAll,
-        status,
-        deps,
-        isBatchStarted: () => batchStarted,
-        doubt,
-      });
-    });
+    bindLoadMore(loadMoreBtn, status, deps, () => batchStarted, appendConversations);
   }
 
   cancel.addEventListener('click', close);
@@ -473,100 +467,56 @@ function renderSelection(
   });
 }
 
-interface LoadMoreArgs {
-  loadMoreBtn: HTMLButtonElement;
-  appendRow: (conversation: SidebarConversation) => void;
-  shown: SidebarConversation[];
-  refreshExport: () => void;
-  syncSelectAll: () => void;
-  status: HTMLElement;
-  deps: BulkPanelDeps;
-  /** True once an export batch has started — the load-more completion must then not touch the UI. */
-  isBatchStarted: () => boolean;
-  /**
-   * Whether some earlier walk reported the list may be incomplete. Lives with the panel, not
-   * the walk, so the doubt survives the retry the warning asks the user to make. `rateLimited`
-   * records whether the latest walk named a rate limit, which picks the warning.
-   */
-  doubt: { reported: boolean; rateLimited: boolean };
-}
-
 /**
- * Handle a "Load more" click: scroll the virtualized source (via `deps.loadMore`) to
- * pull in every not-yet-rendered conversation, then append the newly-revealed ones —
- * `appendRow` dedupes, so existing rows and their selections are untouched. When the
- * re-scan reveals nothing new the list is fully loaded, so the button settles into a
- * disabled done state. Fail-loud (AGENTS.md #4): a rejected load surfaces its message in
- * the status line rather than failing silently, and the button re-enables to retry.
- *
- * If an export batch was started while this load was in flight, the batch has taken over
- * the modal (controls locked, `status` streaming progress); this completion must then be
- * inert — it must not append interactive rows, re-enable controls, or clobber the batch's
- * progress line (which would otherwise let a second concurrent batch start). The same guard
- * applies to the in-flight `onProgress` callback, so a batch that starts mid-scroll cannot
- * have its progress line overwritten by a late-arriving load-more tick either.
+ * One binding per panel. A retry that finds no new rows cannot disprove an earlier
+ * incomplete walk. Only a clean walk with new rows clears that warning. A rate limit,
+ * however, is specific to the current walk and must be reported again to be shown.
  */
-async function loadMore(args: LoadMoreArgs): Promise<void> {
-  const { loadMoreBtn, appendRow, shown, refreshExport, syncSelectAll, status, deps, isBatchStarted, doubt } = args;
-  if (loadMoreBtn.disabled || !deps.loadMore) return;
-  loadMoreBtn.disabled = true;
-  loadMoreBtn.textContent = BULK_PANEL_LOAD_MORE_BUSY;
-  const before = shown.length;
-  let mayBeIncomplete = false;
-  let rateLimited = false;
-  try {
-    const updated = await deps.loadMore(
-      (loaded) => {
-        if (isBatchStarted() || loaded <= 0) return;
-        status.textContent = bulkLoadMoreProgressMessage(loaded);
-      },
-      (cause) => {
-        mayBeIncomplete = true;
-        if (cause === 'rate-limited') rateLimited = true;
-      },
-    );
-    if (isBatchStarted()) return; // A batch took over while loading — leave the modal to it.
-    status.textContent = ''; // Loading… line is stale now the scroll settled either way.
-    for (const conversation of updated) appendRow(conversation);
-    const grew = shown.length > before;
-    if (grew) {
-      syncSelectAll();
-      refreshExport();
-    }
-    // The doubt is sticky across clicks, because the adapter's completeness oracle is
-    // per-call: a retry that never sees a page has no evidence either way and stays silent,
-    // so treating this walk's silence as proof would let the very retry the warning asks for
-    // latch "All conversations loaded" over a page still missing. Only a walk that actually
-    // surfaced new rows without re-reporting clears it — silence alone never does.
-    if (mayBeIncomplete) {
-      doubt.reported = true;
-      doubt.rateLimited = rateLimited;
-    } else {
-      // ChatGPT reports its error row on every walk that ends under it. Silence can mean
-      // that retry cleared the error but only excluded project/GPT rows arrived; keep the
-      // incompleteness doubt without retaining a rate limit that is no longer observed.
-      doubt.rateLimited = false;
-      if (grew) doubt.reported = false;
-    }
+function bindLoadMore(
+  button: HTMLButtonElement,
+  status: HTMLElement,
+  deps: BulkPanelDeps,
+  isBatchStarted: () => boolean,
+  append: (updated: SidebarConversation[]) => { grew: boolean; total: number },
+): void {
+  let incomplete = false;
+  button.addEventListener('click', () => void loadMore());
 
-    if (doubt.reported) {
-      status.textContent = doubt.rateLimited
-        ? bulkLoadMoreRateLimitedMessage(shown.length)
-        : bulkLoadMoreIncompleteMessage(shown.length);
-      loadMoreBtn.textContent = BULK_PANEL_LOAD_MORE;
-      loadMoreBtn.disabled = false;
-    } else if (grew) {
-      loadMoreBtn.textContent = BULK_PANEL_LOAD_MORE;
-      loadMoreBtn.disabled = false;
-    } else {
-      // Nothing new appeared → the source is exhausted. Leave the button disabled.
-      loadMoreBtn.textContent = BULK_PANEL_LOAD_MORE_DONE;
+  async function loadMore(): Promise<void> {
+    if (button.disabled || !deps.loadMore) return;
+    button.disabled = true;
+    button.textContent = BULK_PANEL_LOAD_MORE_BUSY;
+    let reported = false;
+    let rateLimited = false;
+    try {
+      const updated = await deps.loadMore(
+        (loaded) => {
+          if (isBatchStarted() || loaded <= 0) return;
+          status.textContent = bulkLoadMoreProgressMessage(loaded);
+        },
+        (cause) => {
+          reported = true;
+          if (cause === 'rate-limited') rateLimited = true;
+        },
+      );
+      if (isBatchStarted()) return;
+      const { grew, total } = append(updated);
+      incomplete = reported || (incomplete && !grew);
+      status.textContent = '';
+      if (incomplete) {
+        status.textContent = rateLimited
+          ? bulkLoadMoreRateLimitedMessage(total)
+          : bulkLoadMoreIncompleteMessage(total);
+      } else if (!grew) {
+        button.textContent = BULK_PANEL_LOAD_MORE_DONE;
+        return;
+      }
+    } catch (error) {
+      if (isBatchStarted()) return;
+      status.textContent = messageOf(error);
     }
-  } catch (error) {
-    if (isBatchStarted()) return; // Don't overwrite the running batch's progress line.
-    status.textContent = error instanceof Error ? error.message : String(error);
-    loadMoreBtn.textContent = BULK_PANEL_LOAD_MORE;
-    loadMoreBtn.disabled = false;
+    button.textContent = BULK_PANEL_LOAD_MORE;
+    button.disabled = false;
   }
 }
 

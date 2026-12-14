@@ -560,6 +560,28 @@ describe('openBulkPanel', () => {
     expect(panel.textContent).not.toContain('Delta'); // no interactive row appended mid-batch
   });
 
+  it('keeps the batch summary and controls intact when Load more rejects after export finishes', async () => {
+    const doc = freshDoc();
+    let rejectLoad!: (error: Error) => void;
+    openBulkPanel(doc, {
+      ...deps({ total: 1, succeeded: 1, failed: [], warnings: [] }),
+      loadMore: () => new Promise((_, reject) => (rejectLoad = reject)),
+    });
+    const panel = panelOf(doc);
+    check(checkboxes(panel)[1]);
+    const load = buttonByText(panel, 'Load more');
+    load.click();
+    buttonByText(panel, 'Export 1 selected').click();
+    await flush();
+    expect(panel.textContent).toContain('Saved 1 of 1.');
+
+    rejectLoad(new Error('Late load failure'));
+    await flush();
+    expect(panel.textContent).toContain('Saved 1 of 1.');
+    expect(load.disabled).toBe(true);
+    expect(buttonByText(panel, 'Close').disabled).toBe(false);
+  });
+
   it('streams onProgress into the status line while a load is in flight, then clears it', async () => {
     const doc = freshDoc();
     let resolveLoad!: (list: SidebarConversation[]) => void;
