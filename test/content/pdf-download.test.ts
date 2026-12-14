@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { conversation } from '../fixtures/conversation';
 import {
   CJK_BOLD_VFS_KEY,
@@ -117,7 +118,7 @@ describe('downloadPdf font registration', () => {
 
   it('captures warnings before pdfmake mutates the document', async () => {
     stubs.loadJetendardVfs.mockResolvedValue({ [JETENDARD_VFS_KEY]: 'AAA' });
-    stubs.createPdf.mockImplementationOnce((doc) => {
+    stubs.createPdf.mockImplementationOnce((doc: TDocumentDefinitions) => {
       doc.content = [{ text: 'layout marker ✅' }];
       return { download: stubs.download };
     });
