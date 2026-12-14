@@ -283,15 +283,12 @@ export function createButtons(
     const buttonSpec: ButtonSpec = { ...spec, onClick: () => void runExport(container, spec.format) };
     container.appendChild(createButton(doc, placement, buttonSpec, buttonClass));
   }
-  // The copy-for-sharing action follows the per-format buttons: it reviews a separate,
-  // masked Markdown copy in a modal rather than downloading the backup, so it carries its
-  // own handler and never touches the format buttons' output.
   if (cachedSettings.share) {
     const shareSpec: ButtonSpec = {
       label: DOWNLOAD_SHARE_LABEL,
       ariaLabel: DOWNLOAD_SHARE_ARIA_LABEL,
       icon: shareIcon,
-      onClick: () => void openShareExport(doc, container),
+      onClick: () => void runExport(container, 'share'),
     };
     container.appendChild(createButton(doc, placement, shareSpec, buttonClass));
   }
@@ -419,16 +416,18 @@ function createBulkTrigger(
   return container;
 }
 
-/**
- * Extract the current conversation and download it in `format`, entirely locally.
- * Fail-loud (AGENTS.md #4): any extraction/export problem surfaces a visible alert
- * and no file is written — never a silent or empty download. A module-level in-flight
- * guard (plus disabling the buttons for feedback) prevents a concurrent export even
- * if the buttons are re-mounted mid-run by an SPA header re-render.
- */
-async function runExport(container: HTMLDivElement, format: ExportFormat): Promise<void> {
+// Disabling a focused button moves focus to <body>. A pointer click may never focus it.
+function shareOpener(container: HTMLDivElement): Element | null {
+  const active = container.ownerDocument.activeElement;
+  return active && container.contains(active)
+    ? active
+    : container.querySelector(`[aria-label="${DOWNLOAD_SHARE_ARIA_LABEL}"]`);
+}
+
+async function runExport(container: HTMLDivElement, action: ExportFormat | 'share'): Promise<void> {
   if (exportInFlight) return;
   exportInFlight = true;
+  const opener = action === 'share' ? shareOpener(container) : null;
   const buttons = container.querySelectorAll('button');
   buttons.forEach((b) => (b.disabled = true));
   try {
@@ -439,8 +438,18 @@ async function runExport(container: HTMLDivElement, format: ExportFormat): Promi
     }
     const conversation = await adapter.extract();
     assertConversationNonEmpty(conversation);
+    if (action === 'share') {
+      const doc = container.ownerDocument;
+      openSharePanel(doc, {
+        conversation,
+        download: (filename, text) => downloadTextFile(doc, filename, text, 'text/markdown'),
+        now: new Date(),
+        opener,
+      });
+      return;
+    }
     // Produce+save lives in the headless saver so the bulk driver reuses it.
-    const unsupported = await saveConversation(conversation, format, new Date());
+    const unsupported = await saveConversation(conversation, action, new Date());
     // The file is already downloaded and worth keeping, but it contains tofu boxes —
     // say so rather than let the user find them (AGENTS.md #4). The alert renders in
     // the page's own fonts, so the sample characters display here even though the
@@ -451,46 +460,6 @@ async function runExport(container: HTMLDivElement, format: ExportFormat): Promi
   } catch (error) {
     // ExtractionError carries a user-actionable message; anything else is
     // unexpected and gets the generic fallback.
-    alert(error instanceof ExtractionError ? error.message : EXPORT_FAILED_MESSAGE);
-  } finally {
-    exportInFlight = false;
-    buttons.forEach((b) => (b.disabled = false));
-  }
-}
-
-/**
- * Extract the current conversation and open the copy-for-sharing review modal on it. Same
- * fail-loud path as `runExport` (AGENTS.md #4) — no adapter, an extraction error or an empty
- * conversation each surface an alert and no modal opens — and the same in-flight guard, so
- * the extraction cannot race a download. The guard covers the extraction only: once open,
- * the modal's backdrop covers the toolbar until it closes.
- */
-async function openShareExport(doc: Document, container: HTMLDivElement): Promise<void> {
-  if (exportInFlight) return;
-  exportInFlight = true;
-  // Where focus returns when the modal closes. Read before the buttons are disabled, which
-  // drops focus to <body>; a pointer click that never focused the button falls back to it.
-  const opener =
-    doc.activeElement && container.contains(doc.activeElement)
-      ? doc.activeElement
-      : container.querySelector(`[aria-label="${DOWNLOAD_SHARE_ARIA_LABEL}"]`);
-  const buttons = container.querySelectorAll('button');
-  buttons.forEach((b) => (b.disabled = true));
-  try {
-    const adapter = pickAdapter(location.href);
-    if (!adapter) {
-      alert(EXPORT_NO_ADAPTER_MESSAGE);
-      return;
-    }
-    const conversation = await adapter.extract();
-    assertConversationNonEmpty(conversation);
-    openSharePanel(doc, {
-      conversation,
-      download: (filename, text) => downloadTextFile(doc, filename, text, 'text/markdown'),
-      now: new Date(),
-      opener,
-    });
-  } catch (error) {
     alert(error instanceof ExtractionError ? error.message : EXPORT_FAILED_MESSAGE);
   } finally {
     exportInFlight = false;
