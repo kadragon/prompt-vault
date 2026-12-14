@@ -27,7 +27,7 @@
 //
 // What this does NOT cover: characters the font lacks that have no NFKC form the font
 // can draw — emoji, kana, most dingbats. Those still export as tofu boxes, and only a
-// wider font can fix them (see backlog.md).
+// wider font can fix them (see the `task-queue` GitHub issues).
 
 import { NFKC_FALLBACKS } from './pdf-charmap-generated';
 
