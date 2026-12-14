@@ -10,7 +10,7 @@
 // localStorage, or the network; the original Conversation is never mutated.
 
 import type { Conversation } from '../core/conversation';
-import { createShareCopyWithCount, findShareCandidates, type ShareCandidate } from '../core/share-copy';
+import { prepareShareReview, type ShareGroup } from '../core/share-copy';
 import { buildShareFilename } from '../export/filename';
 import { toMarkdown } from '../export/markdown';
 import { restoreFocus, trapTab } from './modal-focus';
@@ -57,7 +57,7 @@ export interface SharePanelDeps {
   opener?: Element | null;
 }
 
-const KIND_LABEL: Record<ShareCandidate['kind'], string> = {
+const KIND_LABEL: Record<ShareGroup['kind'], string> = {
   email: SHARE_KIND_EMAIL,
   phone: SHARE_KIND_PHONE,
 };
@@ -70,8 +70,8 @@ export function openSharePanel(doc: Document, deps: SharePanelDeps): void {
   if (doc.getElementById(SHARE_PANEL_ID)) return;
   const opener = deps.opener ?? doc.activeElement;
 
-  const candidates = findShareCandidates(deps.conversation);
-  const excluded = new Set<ShareCandidate>();
+  const review = prepareShareReview(deps.conversation, SHARE_NEUTRAL_TITLE);
+  const excluded = new Set<ShareGroup>();
   const terms: string[] = [];
 
   const backdrop = doc.createElement('div');
@@ -166,17 +166,13 @@ export function openSharePanel(doc: Document, deps: SharePanelDeps): void {
   maskedCount.setAttribute('aria-live', 'polite');
   Object.assign(maskedCount.style, { fontSize: '12px', fontWeight: '400', color: '#555555' });
   const refresh = (): void => {
-    const { copy, masked } = createShareCopyWithCount(deps.conversation, {
-      excluded: [...excluded],
-      manualTerms: terms,
-      neutralTitle: SHARE_NEUTRAL_TITLE,
-    });
+    const { copy, masked } = review.preview(excluded, terms);
     preview.textContent = toMarkdown(copy);
     maskedCount.textContent = sharePanelMaskedCount(masked);
   };
 
   body.append(
-    candidateSection(doc, candidates, excluded, refresh),
+    candidateSection(doc, review.groups, excluded, refresh),
     termSection(doc, terms, refresh),
     previewSection(doc, preview, maskedCount),
   );
@@ -219,25 +215,17 @@ export function openSharePanel(doc: Document, deps: SharePanelDeps): void {
  */
 function candidateSection(
   doc: Document,
-  candidates: ShareCandidate[],
-  excluded: Set<ShareCandidate>,
+  groups: readonly ShareGroup[],
+  excluded: Set<ShareGroup>,
   refresh: () => void,
 ): HTMLElement {
   // With nothing detected there is nothing to uncheck, so the checklist heading (which says to
   // uncheck) is replaced by a plain note pointing at the manual-term field.
-  if (candidates.length === 0) {
+  if (groups.length === 0) {
     const none = doc.createElement('p');
     none.textContent = SHARE_PANEL_NO_CANDIDATES;
     Object.assign(none.style, { margin: '0', fontSize: '13px', color: '#555555' });
     return none;
-  }
-
-  const groups = new Map<string, ShareCandidate[]>();
-  for (const candidate of candidates) {
-    const key = `${candidate.kind}\u0000${candidate.text}`;
-    const group = groups.get(key);
-    if (group) group.push(candidate);
-    else groups.set(key, [candidate]);
   }
 
   const section = doc.createElement('fieldset');
@@ -254,37 +242,34 @@ function candidateSection(
     selectAll.checked = checked === rowBoxes.length;
     selectAll.indeterminate = checked > 0 && checked < rowBoxes.length;
   };
-  const setGroup = (members: ShareCandidate[], masked: boolean): void => {
-    for (const member of members) {
-      if (masked) excluded.delete(member);
-      else excluded.add(member);
-    }
+  const setGroup = (group: ShareGroup, masked: boolean): void => {
+    if (masked) excluded.delete(group);
+    else excluded.add(group);
   };
 
   const list = doc.createElement('div');
   Object.assign(list.style, { display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '22vh', overflowY: 'auto' });
-  for (const members of groups.values()) {
-    const first = members[0];
+  for (const group of groups) {
     const row = doc.createElement('label');
     Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', cursor: 'pointer' });
     const box = checkbox(doc);
     box.checked = true;
     box.addEventListener('change', () => {
-      setGroup(members, box.checked);
+      setGroup(group, box.checked);
       syncSelectAll();
       refresh();
     });
     rowBoxes.push(box);
     const kind = doc.createElement('span');
-    kind.textContent = KIND_LABEL[first.kind];
+    kind.textContent = KIND_LABEL[group.kind];
     Object.assign(kind.style, { minWidth: '72px', color: '#555555' });
     const text = doc.createElement('code');
-    text.textContent = first.text;
+    text.textContent = group.text;
     Object.assign(text.style, { wordBreak: 'break-all' });
     row.append(box, kind, text);
-    if (members.length > 1) {
+    if (group.count > 1) {
       const count = doc.createElement('span');
-      count.textContent = sharePanelOccurrences(members.length);
+      count.textContent = sharePanelOccurrences(group.count);
       Object.assign(count.style, { color: '#555555' });
       row.appendChild(count);
     }
@@ -298,9 +283,9 @@ function candidateSection(
     selectAll.checked = true;
     selectAll.setAttribute('data-prompt-vault-select-all', '');
     selectAll.addEventListener('change', () => {
-      for (const [index, members] of [...groups.values()].entries()) {
+      for (const [index, group] of groups.entries()) {
         rowBoxes[index].checked = selectAll.checked;
-        setGroup(members, selectAll.checked);
+        setGroup(group, selectAll.checked);
       }
       selectAll.indeterminate = false;
       refresh();

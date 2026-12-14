@@ -117,6 +117,39 @@ export function findShareCandidates(conversation: Conversation): ShareCandidate[
   return candidates.sort((a, b) => a.messageIndex - b.messageIndex || a.start - b.start);
 }
 
+export interface ShareGroup extends Pick<ShareCandidate, 'kind' | 'text'> {
+  count: number;
+}
+
+/** Keep the checklist and every preview on the same extracted message snapshot. */
+export function prepareShareReview(conversation: Conversation, neutralTitle: string) {
+  const snapshot = {
+    ...conversation,
+    messages: conversation.messages.map(({ role, content }) => ({ role, content })),
+  };
+  const groups = new Map<string, ShareGroup>();
+  const matches = findShareCandidates(snapshot).map((candidate) => {
+    const { kind, text } = candidate;
+    const key = `${kind}\u0000${text}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { kind, text, count: 0 };
+      groups.set(key, group);
+    }
+    group.count++;
+    return { ...candidate, group };
+  });
+
+  return {
+    groups: [...groups.values()],
+    /** Exclude rows from this review by identity, leaving manual terms independent. */
+    preview(excluded: ReadonlySet<ShareGroup>, manualTerms: readonly string[]) {
+      const kept = matches.filter(({ group }) => !excluded.has(group));
+      return maskCandidates(snapshot, kept, manualTerms, neutralTitle);
+    },
+  };
+}
+
 /**
  * Build the share copy: a new Conversation with kept candidates and manual terms
  * replaced by their tokens, the neutral title, no source url, no timestamp and no
@@ -136,21 +169,32 @@ export function createShareCopyWithCount(
   options: ShareCopyOptions,
 ): { copy: Conversation; masked: number } {
   const excluded = new Set(options.excluded.map(refKey));
-  const termPatterns = manualTermPatterns(options.manualTerms);
   const kept = findShareCandidates(conversation).filter((c) => !excluded.has(refKey(c)));
+  return maskCandidates(conversation, kept, options.manualTerms, options.neutralTitle);
+}
+
+function maskCandidates(
+  conversation: Conversation,
+  kept: ShareCandidate[],
+  manualTerms: readonly string[],
+  neutralTitle: string,
+): { copy: Conversation; masked: number } {
+  const termPatterns = manualTermPatterns(manualTerms);
+  const spansByMessage = conversation.messages.map((): Span[] => []);
+  for (const { messageIndex, start, end, kind } of kept) {
+    spansByMessage[messageIndex].push({ start, end, token: TOKEN[kind] });
+  }
 
   let masked = 0;
   const messages: Message[] = conversation.messages.map((message, messageIndex) => {
-    const spans: Span[] = kept
-      .filter((c) => c.messageIndex === messageIndex)
-      .map((c) => ({ start: c.start, end: c.end, token: TOKEN[c.kind] }));
+    const spans = spansByMessage[messageIndex];
     for (const pattern of termPatterns) spans.push(...termSpans(message.content, pattern));
     const replaced = replaceSpans(message.content, spans);
     masked += replaced.count;
     return { role: message.role, content: replaced.text };
   });
 
-  return { copy: { title: options.neutralTitle, provider: conversation.provider, url: '', messages }, masked };
+  return { copy: { title: neutralTitle, provider: conversation.provider, url: '', messages }, masked };
 }
 
 interface Span {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Window } from 'happy-dom';
 import { conversation } from '../fixtures/conversation';
-import { createShareCopy, createShareCopyWithCount, findShareCandidates } from '../../src/core/share-copy';
+import { createShareCopy, createShareCopyWithCount, findShareCandidates, prepareShareReview } from '../../src/core/share-copy';
 import type { Conversation } from '../../src/core/conversation';
 import { toMarkdown } from '../../src/export/markdown';
 import { escapeMarkdownText } from '../../src/core/markdown-escape';
@@ -204,6 +204,42 @@ describe('findShareCandidates', () => {
       [0, 19],
       [1, 0],
     ]);
+  });
+});
+
+describe('prepareShareReview', () => {
+  it('keeps first-seen groups and applies each choice to all its occurrences across previews', () => {
+    const input = conversation({
+      messages: [
+        { role: 'user', content: 'a@acme.test, 010-1234-5678, a@acme.test' },
+        { role: 'assistant', content: 'A@acme.test and a@acme.test' },
+      ],
+    });
+    const original = structuredClone(input);
+    const review = prepareShareReview(input, NEUTRAL);
+    expect(review.groups).toEqual([
+      { kind: 'email', text: 'a@acme.test', count: 3 },
+      { kind: 'phone', text: '010-1234-5678', count: 1 },
+      { kind: 'email', text: 'A@acme.test', count: 1 },
+    ]);
+    const excluded = new Set([review.groups[0]]);
+    const kept = review.preview(excluded, []);
+    expect(kept.masked).toBe(2);
+    expect(kept.copy.messages.map((m) => m.content)).toEqual([
+      'a@acme.test, [PHONE], a@acme.test',
+      '[EMAIL] and a@acme.test',
+    ]);
+    const manualTerms = ['acme'];
+    expect(review.preview(excluded, manualTerms)).toEqual(createShareCopyWithCount(input, {
+      excluded: findShareCandidates(input).filter((c) => c.text === 'a@acme.test'),
+      manualTerms,
+      neutralTitle: NEUTRAL,
+    }));
+    excluded.clear();
+    expect(review.preview(excluded, manualTerms)).toEqual(createShareCopyWithCount(input, {
+      excluded: [], manualTerms, neutralTitle: NEUTRAL,
+    }));
+    expect(input).toEqual(original);
   });
 });
 
