@@ -4,13 +4,11 @@ import { describe, it, expect } from 'vitest';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { conversation } from '../fixtures/conversation';
 import {
-  collectUnsupportedChars,
   isCjkCodePointCovered,
   isCodePointCovered,
   PDF_CJK_FONT,
   PDF_FONT,
-  toPdfDocDefinition,
-  usesCjkFont,
+  preparePdf,
 } from '../../src/export/pdf';
 import { CJK_COVERED_RANGES } from '../../src/export/pdf-cjk-coverage-generated';
 import { deriveCoverageRanges } from '../../scripts/pdf-charmap-rule.mjs';
@@ -38,7 +36,7 @@ const cp = (char: string): number => char.codePointAt(0) as number;
 type Run = { text: string; font?: string; bold?: boolean; link?: string; characterSpacing?: number };
 
 function bodyNode(content: string): { text: unknown; style?: unknown } {
-  const doc = toPdfDocDefinition(conversation({ messages: [{ role: 'user', content }] }));
+  const { definition: doc } = preparePdf(conversation({ messages: [{ role: 'user', content }] }));
   const nodes = doc.content as Array<{ text: unknown; style?: unknown }>;
   return nodes.find((n) => n.style !== 'title' && n.style !== 'role')!;
 }
@@ -70,59 +68,59 @@ describe('CJK font routing', () => {
   });
 
   it('turns a plain-string node into segments that inherit the node’s style', () => {
-    const doc = toPdfDocDefinition(conversation({ title: '東京 trip', messages: [] }));
+    const { definition: doc } = preparePdf(conversation({ title: '東京 trip', messages: [] }));
     const title = (doc.content as Array<{ text: unknown; style?: string }>)[0];
     expect(title.style).toBe('title');
     expect(title.text).toEqual([{ text: '東京', font: PDF_CJK_FONT }, { text: ' trip' }]);
   });
 
   it('leaves Hangul and Latin on Jetendard, with the node shape unchanged', () => {
-    const doc = toPdfDocDefinition(
+    const { definition: doc, needsCjk } = preparePdf(
       conversation({ title: '냉장고 설정', messages: [{ role: 'user', content: 'LG → 약 · 중 ±1' }] }),
     );
-    expect(usesCjkFont(doc)).toBe(false);
+    expect(needsCjk).toBe(false);
     expect((doc.content as Array<{ text: unknown }>)[0].text).toBe('냉장고 설정');
     expect(doc.defaultStyle?.font).toBe(PDF_FONT);
   });
 
   it('routes code-block CJK too, and reports the document as needing the CJK faces', () => {
-    const doc = toPdfDocDefinition(
+    const { definition: doc, needsCjk } = preparePdf(
       conversation({ messages: [{ role: 'user', content: '```\nprint("中文")\n```' }] }),
     );
-    expect(usesCjkFont(doc)).toBe(true);
+    expect(needsCjk).toBe(true);
     expect(JSON.stringify(doc.content)).toContain(`{"text":"中文","font":"${PDF_CJK_FONT}","characterSpacing":1.8}`);
   });
 
   it('no longer reports kana or common hanzi as undrawable, in any of the three scripts', () => {
-    const doc = toPdfDocDefinition(
+    const { unsupported } = preparePdf(
       conversation({ messages: [{ role: 'user', content: `${JAPANESE}\n\n${SIMPLIFIED}\n\n${TRADITIONAL}` }] }),
     );
-    expect(collectUnsupportedChars(doc)).toEqual([]);
+    expect(unsupported).toEqual([]);
   });
 });
 
 describe('substitution against the CJK face', () => {
   it('keeps every CJK-covered stand-in character as itself once the document loads the CJK face', () => {
-    const doc = toPdfDocDefinition(conversation({ messages: [{ role: 'user', content: '※注意 ① ★ ℃ Ⅳ ‥' }] }));
+    const { needsCjk, unsupported } = preparePdf(conversation({ messages: [{ role: 'user', content: '※注意 ① ★ ℃ Ⅳ ‥' }] }));
     const runs = bodyNode('※注意 ① ★ ℃ Ⅳ ‥').text as Run[];
-    expect(usesCjkFont(doc)).toBe(true);
+    expect(needsCjk).toBe(true);
     expect(runs.map((r) => r.text).join('')).toBe('※注意 ① ★ ℃ Ⅳ ‥');
     for (const char of ['※', '①', '★', '℃', 'Ⅳ', '‥']) {
       expect(runs.find((r) => r.text.includes(char))?.font).toBe(PDF_CJK_FONT);
     }
-    expect(collectUnsupportedChars(doc)).toEqual([]);
+    expect(unsupported).toEqual([]);
   });
 
   it('still substitutes them in a document that needs no CJK face, which then never names it', () => {
-    const doc = toPdfDocDefinition(
+    const { definition: doc, needsCjk } = preparePdf(
       conversation({ title: '※ 메모', messages: [{ role: 'user', content: '※참고 ① 온도 -1.0℃ ★' }] }),
     );
-    expect(usesCjkFont(doc)).toBe(false);
+    expect(needsCjk).toBe(false);
     expect(JSON.stringify(doc.content)).not.toMatch(/[※①℃★]/);
   });
 
   it('keeps them in every node, the title and code included, when CJK appears anywhere', () => {
-    const doc = toPdfDocDefinition(
+    const { definition: doc } = preparePdf(
       conversation({ title: '※ 메모', messages: [{ role: 'user', content: '```\nt = 1℃\n```\n\n日本' }] }),
     );
     const text = JSON.stringify(doc.content);
@@ -178,8 +176,8 @@ describe('the CJK coverage table', () => {
       (c) => !isCjkCodePointCovered(cp(c)) || !CJK_FACES.every((face) => face.hasGlyphForCodePoint(cp(c))),
     );
     expect(missing).toEqual([]);
-    const doc = toPdfDocDefinition(conversation({ messages: [{ role: 'user', content: '装塡 啰嗦' }] }));
-    expect(collectUnsupportedChars(doc)).toEqual([]);
+    const { unsupported } = preparePdf(conversation({ messages: [{ role: 'user', content: '装塡 啰嗦' }] }));
+    expect(unsupported).toEqual([]);
   });
 
   it('still leaves rare ideographs outside the subset uncovered', () => {
@@ -217,7 +215,7 @@ describe('a real pdfmake render', () => {
         bolditalics: fontPath('PromptVaultCJK-Bold.otf'),
       },
     });
-    const doc = toPdfDocDefinition(
+    const { definition: doc } = preparePdf(
       conversation({
         title: '東京 메모',
         messages: [
@@ -247,7 +245,7 @@ describe('CJK in code blocks', () => {
     const cjk = CJK_FACES[0] as FontkitFont & { unitsPerEm: number; glyphForCodePoint(cp: number): { advanceWidth: number } };
     const em = (face: typeof cjk, char: string): number => face.glyphForCodePoint(cp(char)).advanceWidth / face.unitsPerEm;
 
-    const doc = toPdfDocDefinition(conversation({ messages: [{ role: 'user', content: '```\n| 名前 | 값 |\n```' }] }));
+    const { definition: doc } = preparePdf(conversation({ messages: [{ role: 'user', content: '```\n| 名前 | 값 |\n```' }] }));
     const code = (doc.content as Array<{ text: unknown; style?: string }>).find((n) => n.style === 'code')!;
     const run = (code.text as Run[]).find((r) => r.font === PDF_CJK_FONT)!;
 
