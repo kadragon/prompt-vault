@@ -1162,6 +1162,28 @@ describe('copy for sharing through the toolbar button', () => {
     expect(doc.getElementById(SHARE_PANEL_ID)).toBeNull();
   });
 
+  it('blocks a backup on a re-mounted toolbar while extracting the share copy', async () => {
+    let finish!: (value: Conversation) => void;
+    const pending = new Promise<Conversation>((resolve) => (finish = resolve));
+    const { doc, extract, share } = mountAndArm(() => pending);
+
+    share.click();
+    try {
+      expect(share.disabled).toBe(true);
+      doc.getElementById(CONTAINER_ID)?.remove();
+      syncButtons(doc, CONV_URL);
+      const backup = toolbarButton(doc, DOWNLOAD_PDF_ARIA_LABEL);
+      expect(backup.disabled).toBe(false);
+      backup.click();
+    } finally {
+      finish(conversation);
+    }
+    await vi.waitFor(() => expect(doc.getElementById(SHARE_PANEL_ID)).not.toBeNull());
+    expect(share.disabled).toBe(false);
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(saveConversation).not.toHaveBeenCalled();
+  });
+
   it('is swallowed while a backup export is in flight, and re-enables the toolbar after', async () => {
     const { doc, extract, share } = mountAndArm(() => Promise.resolve(conversation));
     let finish!: (unsupported: string[]) => void;
