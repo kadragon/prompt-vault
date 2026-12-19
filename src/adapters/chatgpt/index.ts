@@ -214,7 +214,7 @@ const PROJECT_TOOLBAR_BUTTON_CLASS = 'btn btn-secondary h-9 px-3';
 // instantly but renders the new conversation's turns a beat later (measured ~1s on a
 // warm session); the old turns are unmounted first, so a readiness check that only
 // waits for "any message present" could momentarily read the outgoing conversation.
-// `openConversation` therefore waits for the message set to actually change. The
+// Both openers therefore wait for the message set to actually change. The
 // timeout is generous so a cold/slow load still resolves rather than falsely failing.
 const OPEN_POLL_MS = 150;
 const OPEN_TIMEOUT_MS = 15000;
@@ -365,30 +365,35 @@ function documentOrigin(root: ParentNode): string {
  * re-extracting the previous chat. Already-open target → resolve immediately.
  */
 async function openConversation(url: string, opts: OpenConversationOptions = {}): Promise<void> {
-  const { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS } = opts;
   const targetPath = new URL(url, location.origin).pathname;
-
-  // Already showing the target with content: it's the right conversation, no nav.
-  if (location.pathname === targetPath && hasRenderedMessages()) return;
+  const onTargetRoute = () => location.pathname === targetPath;
+  if (onTargetRoute() && hasRenderedMessages()) return;
 
   const anchor = findSidebarAnchor(targetPath);
   if (!anchor) {
     throw new ExtractionError(ERR_CHATGPT_SIDEBAR_LINK_MISSING);
   }
+  return clickAndWaitForConversation(anchor, onTargetRoute, ERR_CHATGPT_OPEN_TIMED_OUT, opts);
+}
 
-  // Snapshot the current turns so we can tell the new conversation has actually
-  // swapped in — the outgoing turns are briefly still mounted right after the click.
+/** The route can change before the outgoing turns disappear. Snapshot them before the click. */
+async function clickAndWaitForConversation(
+  anchor: HTMLAnchorElement,
+  onTargetRoute: () => boolean,
+  timeoutMessage: string,
+  { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS }: OpenConversationOptions,
+): Promise<void> {
   const beforeSignature = messageSignature();
   anchor.click();
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await delay(pollMs);
-    if (location.pathname === targetPath && hasRenderedMessages() && messageSignature() !== beforeSignature) {
+    if (onTargetRoute() && hasRenderedMessages() && messageSignature() !== beforeSignature) {
       return;
     }
   }
-  throw new ExtractionError(ERR_CHATGPT_OPEN_TIMED_OUT);
+  throw new ExtractionError(timeoutMessage);
 }
 
 /** The Recents link whose path matches `targetPath`, or null if not currently rendered. */
@@ -456,32 +461,15 @@ function listProjectConversations(root: ParentNode = document): SidebarConversat
  * or the conversation does not render in time. Already-open target → resolve at once.
  */
 async function openProjectConversation(url: string, opts: OpenConversationOptions = {}): Promise<void> {
-  const { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS } = opts;
   const targetId = conversationIdFromPath(new URL(url, location.origin).pathname);
-
-  // Already showing the target conversation with content: no navigation needed.
-  if (conversationIdFromPath(location.pathname) === targetId && hasRenderedMessages()) return;
+  const onTargetRoute = () => conversationIdFromPath(location.pathname) === targetId;
+  if (onTargetRoute() && hasRenderedMessages()) return;
 
   const anchor = findProjectConversationAnchor(targetId) ?? (await revealFromProjectHome(url, targetId, opts));
   if (!anchor) {
     throw new ExtractionError(ERR_CHATGPT_PROJECT_LINK_MISSING);
   }
-
-  const beforeSignature = messageSignature();
-  anchor.click();
-
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await delay(pollMs);
-    if (
-      conversationIdFromPath(location.pathname) === targetId &&
-      hasRenderedMessages() &&
-      messageSignature() !== beforeSignature
-    ) {
-      return;
-    }
-  }
-  throw new ExtractionError(ERR_CHATGPT_PROJECT_OPEN_TIMED_OUT);
+  return clickAndWaitForConversation(anchor, onTargetRoute, ERR_CHATGPT_PROJECT_OPEN_TIMED_OUT, opts);
 }
 
 /**
@@ -584,7 +572,7 @@ function hasRenderedMessages(): boolean {
 
 /**
  * A cheap fingerprint of the rendered turn set (count + first turn id). Changes when
- * ChatGPT swaps conversations, so `openConversation` can distinguish the newly loaded
+ * ChatGPT swaps conversations, so both openers can distinguish the newly loaded
  * chat from the outgoing one without diffing the whole DOM. Turn ids are globally
  * unique, so a different first id means a different conversation.
  */
