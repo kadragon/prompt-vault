@@ -10,7 +10,7 @@
 import type { IncompleteCause, SidebarConversation } from '../core/sidebar';
 import type { ExportFormat } from './save-conversation';
 import type { BulkExportSummary } from './bulk-export';
-import { restoreFocus, trapTab } from './modal-focus';
+import { createModal } from './modal';
 import {
   BULK_EMPTY_MESSAGE,
   bulkListErrorMessage,
@@ -102,98 +102,32 @@ export function openBulkPanel(doc: Document, deps: BulkPanelDeps): void {
     // click as an uncaught synchronous exception.
     listError = error;
   }
-  const { backdrop, dialog, close, setRunning } = buildShell(doc, opener);
+  // A running batch navigates the host tab. Keep its progress visible until it settles.
+  let running = false;
+  const setRunning = (value: boolean): void => {
+    running = value;
+  };
+  const { dialog, show, close } = createModal(doc, {
+    id: BULK_PANEL_ID,
+    title: BULK_PANEL_TITLE,
+    opener,
+    width: 'min(560px, 92vw)',
+    maxHeight: '82vh',
+    canClose: () => !running,
+  });
 
   const notice = listError === null ? deps.notice : undefined;
   dialog.appendChild(makeHeader(doc, notice));
   if (notice) dialog.setAttribute('aria-describedby', NOTICE_ID);
   if (listError !== null) {
-    renderListError(doc, backdrop, close, messageOf(listError));
+    renderListError(doc, dialog, close, messageOf(listError));
   } else if (conversations.length === 0) {
-    renderEmptyState(doc, backdrop, close);
+    renderEmptyState(doc, dialog, close);
   } else {
-    renderSelection(doc, backdrop, close, setRunning, conversations, deps);
+    renderSelection(doc, dialog, close, setRunning, conversations, deps);
   }
 
-  doc.body.appendChild(backdrop);
-  // Move focus into the modal so keyboard users are placed inside it (aria-modal) and
-  // Escape works immediately rather than only after tabbing to a control.
-  dialog.focus();
-}
-
-/** The modal shell: a full-screen backdrop holding a centered dialog, plus Escape-to-close. */
-function buildShell(
-  doc: Document,
-  opener: Element | null,
-): {
-  backdrop: HTMLDivElement;
-  dialog: HTMLDivElement;
-  close: () => void;
-  setRunning: (running: boolean) => void;
-} {
-  const backdrop = doc.createElement('div');
-  backdrop.id = BULK_PANEL_ID;
-  Object.assign(backdrop.style, {
-    position: 'fixed',
-    inset: '0',
-    zIndex: '2147483647',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    background: 'rgba(0, 0, 0, 0.5)',
-    fontFamily: 'inherit',
-  });
-
-  const dialog = doc.createElement('div');
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-label', BULK_PANEL_TITLE);
-  // Focusable so the caller can move focus into the modal on open (aria-modal contract).
-  dialog.tabIndex = -1;
-  Object.assign(dialog.style, {
-    display: 'flex',
-    flexDirection: 'column',
-    width: 'min(560px, 92vw)',
-    maxHeight: '82vh',
-    background: '#ffffff',
-    color: '#111111',
-    borderRadius: '12px',
-    boxShadow: '0 12px 40px rgba(0, 0, 0, 0.35)',
-    overflow: 'hidden',
-  });
-  backdrop.appendChild(dialog);
-
-  // While a batch runs the modal must stay put: the batch navigates the host tab across
-  // conversations in the background, so silently removing the modal would strand the run
-  // with no visible progress or summary. `running` gates the dismiss paths (backdrop
-  // click, Escape); the in-run controls are disabled separately and Cancel is repurposed
-  // into Close once the batch settles.
-  let running = false;
-  const setRunning = (value: boolean): void => {
-    running = value;
-  };
-  // Escape is bound on the document rather than the backdrop: a backdrop-scoped listener
-  // only fires while focus is inside it, but on open focus may sit on the toolbar button
-  // that triggered the panel, so document scope makes Escape work regardless of focus.
-  // Tab is trapped in the dialog even while a batch runs: the toolbar behind the backdrop
-  // must not be reachable by keyboard while the modal is up.
-  const onKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
-    else trapTab(dialog, e);
-  };
-  const close = (): void => {
-    if (running) return;
-    doc.removeEventListener('keydown', onKeydown);
-    backdrop.remove();
-    restoreFocus(opener);
-  };
-  doc.addEventListener('keydown', onKeydown);
-  // Click on the backdrop (outside the dialog) closes; clicks inside do not bubble out.
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
-
-  return { backdrop, dialog, close, setRunning };
+  show();
 }
 
 /** Section helpers keep the two render paths (empty / selection) readable. */
@@ -251,9 +185,7 @@ function styledButton(doc: Document, label: string, variant: 'primary' | 'second
   return button;
 }
 
-function renderEmptyState(doc: Document, backdrop: HTMLElement, close: () => void): void {
-  const dialog = backdrop.firstElementChild as HTMLElement;
-
+function renderEmptyState(doc: Document, dialog: HTMLElement, close: () => void): void {
   const body = doc.createElement('div');
   Object.assign(body.style, { padding: '20px' });
   const msg = doc.createElement('p');
@@ -269,9 +201,7 @@ function renderEmptyState(doc: Document, backdrop: HTMLElement, close: () => voi
   dialog.appendChild(footer);
 }
 
-function renderListError(doc: Document, backdrop: HTMLElement, close: () => void, error: string): void {
-  const dialog = backdrop.firstElementChild as HTMLElement;
-
+function renderListError(doc: Document, dialog: HTMLElement, close: () => void, error: string): void {
   const body = doc.createElement('div');
   Object.assign(body.style, { padding: '20px' });
   const msg = doc.createElement('p');
@@ -303,14 +233,12 @@ function makeFooter(doc: Document): HTMLElement {
 
 function renderSelection(
   doc: Document,
-  backdrop: HTMLElement,
+  dialog: HTMLElement,
   close: () => void,
   setRunning: (running: boolean) => void,
   conversations: SidebarConversation[],
   deps: BulkPanelDeps,
 ): void {
-  const dialog = backdrop.firstElementChild as HTMLElement;
-
   // Controls row: format picker + select-all.
   const controls = doc.createElement('div');
   Object.assign(controls.style, {
