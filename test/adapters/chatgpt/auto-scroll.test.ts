@@ -152,7 +152,7 @@ describe('autoScrollToLoad', () => {
     const { doc } = makeDoc({ loader: true, maxHeight: 3000 });
     const stuck = doc.querySelector.bind(doc);
     const always = { ...doc, querySelector: (sel: string) => (sel === selectors.olderTurnsLoading ? {} : stuck(sel)) };
-    await expect(autoScrollToLoad(always as unknown as Document, { stepDelayMs: 0 })).rejects.toBeInstanceOf(
+    await expect(autoScrollToLoad(always, { stepDelayMs: 0 })).rejects.toBeInstanceOf(
       ExtractionError,
     );
   });
