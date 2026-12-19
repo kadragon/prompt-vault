@@ -13,7 +13,7 @@ import type { Conversation } from '../core/conversation';
 import { prepareShareReview, type ShareGroup } from '../core/share-copy';
 import { buildShareFilename } from '../export/filename';
 import { toMarkdown } from '../export/markdown';
-import { restoreFocus, trapTab } from './modal-focus';
+import { createModal } from './modal';
 import {
   BULK_PANEL_SELECT_ALL,
   EXPORT_FAILED_MESSAGE,
@@ -74,54 +74,14 @@ export function openSharePanel(doc: Document, deps: SharePanelDeps): void {
   const excluded = new Set<ShareGroup>();
   const terms: string[] = [];
 
-  const backdrop = doc.createElement('div');
-  backdrop.id = SHARE_PANEL_ID;
-  Object.assign(backdrop.style, {
-    position: 'fixed',
-    inset: '0',
-    zIndex: '2147483647',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    background: 'rgba(0, 0, 0, 0.5)',
-    fontFamily: 'inherit',
-  });
-
-  const dialog = doc.createElement('div');
-  dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-label', SHARE_PANEL_TITLE);
-  dialog.setAttribute('aria-describedby', WARNING_ID);
-  // Focusable so focus can move into the modal on open (aria-modal contract).
-  dialog.tabIndex = -1;
-  Object.assign(dialog.style, {
-    display: 'flex',
-    flexDirection: 'column',
+  const { dialog, show, close } = createModal(doc, {
+    id: SHARE_PANEL_ID,
+    title: SHARE_PANEL_TITLE,
+    opener,
     width: 'min(720px, 94vw)',
     maxHeight: '88vh',
-    background: '#ffffff',
-    color: '#111111',
-    borderRadius: '12px',
-    boxShadow: '0 12px 40px rgba(0, 0, 0, 0.35)',
-    overflow: 'hidden',
   });
-  backdrop.appendChild(dialog);
-
-  // Escape is bound on the document (focus may still sit on the toolbar button), so every
-  // teardown path must unbind it — a detached panel's listener would otherwise keep firing.
-  const onKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
-    else trapTab(dialog, e);
-  };
-  const close = (): void => {
-    doc.removeEventListener('keydown', onKeydown);
-    backdrop.remove();
-    restoreFocus(opener);
-  };
-  doc.addEventListener('keydown', onKeydown);
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
+  dialog.setAttribute('aria-describedby', WARNING_ID);
 
   // Header: title and the warning that detection is incomplete.
   const header = doc.createElement('div');
@@ -204,8 +164,7 @@ export function openSharePanel(doc: Document, deps: SharePanelDeps): void {
 
   dialog.append(header, body, footer);
   refresh();
-  doc.body.appendChild(backdrop);
-  dialog.focus();
+  show();
 }
 
 /**
