@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Window } from 'happy-dom';
 import { chatgptAdapter } from '../../../src/adapters/chatgpt';
 import { ExtractionError } from '../../../src/core/errors';
+import { ERR_CHATGPT_OPEN_TIMED_OUT, ERR_CHATGPT_PROJECT_OPEN_TIMED_OUT } from '../../../src/strings';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -55,7 +56,22 @@ function wireNavigation(page: LivePage): void {
   });
 }
 
+it('accepts an already rendered target without needing a link in either list', async () => {
+  const page = installLivePage('/c/conv-a', `<main>${unit('conv-a')}</main>`);
+  await chatgptAdapter.openConversation!('https://chatgpt.com/c/conv-a');
+  page.go(`${PROJECT}-demo/c/conv-a`, conversationBody('conv-a'));
+  await chatgptAdapter.openProjectConversation!(`https://chatgpt.com${PROJECT}/c/conv-a`);
+});
+
 describe('chatgptAdapter.openProjectConversation', () => {
+  it('times out if new turns render for a different conversation id', async () => {
+    const page = installLivePage(HOME_PATH, HOME_BODY);
+    page.doc.addEventListener('click', () => page.go(`${PROJECT}-demo/c/conv-a`, conversationBody('conv-a')));
+    await expect(
+      chatgptAdapter.openProjectConversation?.(`https://chatgpt.com${PROJECT}/c/conv-b`, { pollMs: 0, timeoutMs: 30 }),
+    ).rejects.toMatchObject({ name: 'ExtractionError', message: ERR_CHATGPT_PROJECT_OPEN_TIMED_OUT });
+  });
+
   it('opens a conversation listed on the project home page', async () => {
     const page = installLivePage(HOME_PATH, HOME_BODY);
     wireNavigation(page);
@@ -140,11 +156,23 @@ describe('chatgptAdapter.openProjectHome', () => {
 });
 
 describe('chatgptAdapter.openConversation (app-shell sidebar)', () => {
+  const sidebar =
+    '<nav><div data-sidebar-project-container-id="chats"><div role="list">' +
+    '<div role="listitem" data-sidebar-chatgpt-conversation-key="chatgpt:conversation:conv-b">' +
+    '<a href="/c/conv-b" data-interactive-row-link="" aria-label="B">B</a></div></div></div></nav>';
+
+  it.each([
+    ['/c/conv-b', 'conv-a', 'the outgoing turns remain on the new route'],
+    [`${PROJECT}/c/conv-b`, 'conv-b', 'only the id matches the requested path'],
+  ])('times out at %s with %s when %s', async (path, id) => {
+    const page = installLivePage('/c/conv-a', `${sidebar}<main>${unit('conv-a')}</main>`);
+    page.doc.querySelector('a')?.addEventListener('click', () => page.go(path, `<main>${unit(id)}</main>`));
+    await expect(
+      chatgptAdapter.openConversation?.('https://chatgpt.com/c/conv-b', { pollMs: 0, timeoutMs: 30 }),
+    ).rejects.toMatchObject({ name: 'ExtractionError', message: ERR_CHATGPT_OPEN_TIMED_OUT });
+  });
+
   it('clicks the Recents row for the target and waits for its messages to swap in', async () => {
-    const sidebar =
-      '<nav><div data-sidebar-project-container-id="chats"><div role="list">' +
-      '<div role="listitem" data-sidebar-chatgpt-conversation-key="chatgpt:conversation:conv-b">' +
-      '<a href="/c/conv-b" data-interactive-row-link="" aria-label="B">B</a></div></div></div></nav>';
     const page = installLivePage('/c/conv-a', `${sidebar}<main>${unit('conv-a')}</main>`);
     page.doc.querySelector('a')?.addEventListener('click', () => page.go('/c/conv-b', `${sidebar}<main>${unit('conv-b')}</main>`));
     await chatgptAdapter.openConversation?.('https://chatgpt.com/c/conv-b', { pollMs: 0, timeoutMs: 100 });
@@ -152,10 +180,6 @@ describe('chatgptAdapter.openConversation (app-shell sidebar)', () => {
   });
 
   it('does not resolve on the route change alone, only once the new turns have rendered', async () => {
-    const sidebar =
-      '<nav><div data-sidebar-project-container-id="chats"><div role="list">' +
-      '<div role="listitem" data-sidebar-chatgpt-conversation-key="chatgpt:conversation:conv-b">' +
-      '<a href="/c/conv-b" data-interactive-row-link="" aria-label="B">B</a></div></div></div></nav>';
     const page = installLivePage('/c/conv-a', `${sidebar}<main>${unit('conv-a')}</main>`);
     // The route flips at once but the turns mount a beat later.
     page.doc.querySelector('a')?.addEventListener('click', () => {
