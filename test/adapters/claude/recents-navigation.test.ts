@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Window } from 'happy-dom';
 import { claudeAdapter } from '../../../src/adapters/claude';
 import { ExtractionError } from '../../../src/core/errors';
+import { ERR_CLAUDE_RECENTS_HISTORY_UNAVAILABLE, ERR_CLAUDE_RECENTS_RETURN_TIMED_OUT } from '../../../src/strings';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -119,9 +120,9 @@ describe.each(['/recents', '/chats'])('Claude %s navigation openers', (RECENTS_P
       '/chat/previous',
       false,
     );
-    await expect(
-      claudeAdapter.openRecentsConversation?.('https://claude.ai/chat/next', { pollMs: 1, timeoutMs: 20 }),
-    ).rejects.toBeInstanceOf(ExtractionError);
+    const result = claudeAdapter.openRecentsConversation?.('https://claude.ai/chat/next', { pollMs: 1, timeoutMs: 20 });
+    await expect(result).rejects.toBeInstanceOf(ExtractionError);
+    await expect(result).rejects.toHaveProperty('message', ERR_CLAUDE_RECENTS_HISTORY_UNAVAILABLE);
   });
 
   it('times out visibly when /recents never comes back', async () => {
@@ -129,9 +130,9 @@ describe.each(['/recents', '/chats'])('Claude %s navigation openers', (RECENTS_P
       '<body><div data-index="0"><div class="standard-markdown">previous answer</div></div></body>',
       '/chat/previous',
     );
-    await expect(
-      claudeAdapter.openRecentsConversation?.('https://claude.ai/chat/next', { pollMs: 1, timeoutMs: 20 }),
-    ).rejects.toBeInstanceOf(ExtractionError);
+    const result = claudeAdapter.openRecentsConversation?.('https://claude.ai/chat/next', { pollMs: 1, timeoutMs: 20 });
+    await expect(result).rejects.toBeInstanceOf(ExtractionError);
+    await expect(result).rejects.toHaveProperty('message', ERR_CLAUDE_RECENTS_RETURN_TIMED_OUT);
     expect(backs.count).toBe(1);
   });
 

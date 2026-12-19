@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Window } from 'happy-dom';
 import { claudeAdapter } from '../../../src/adapters/claude';
 import { ExtractionError } from '../../../src/core/errors';
+import { ERR_CLAUDE_PROJECT_HOME_HISTORY_UNAVAILABLE, ERR_CLAUDE_PROJECT_HOME_TIMED_OUT } from '../../../src/strings';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -258,6 +259,14 @@ describe('Claude navigation openers', () => {
     expect(state.pathname).toBe('/chat/next');
   });
 
+  it('reports the project error when history is unavailable off the home route', async () => {
+    const { doc } = installLivePage('<body></body>', '/chat/previous');
+    Object.defineProperty(doc.defaultView, 'history', { configurable: true, value: {} });
+    const result = claudeAdapter.openProjectHome?.(`https://claude.ai${PROJECT_HOME_PATH}`);
+    await expect(result).rejects.toBeInstanceOf(ExtractionError);
+    await expect(result).rejects.toHaveProperty('message', ERR_CLAUDE_PROJECT_HOME_HISTORY_UNAVAILABLE);
+  });
+
   // The project twin of the `/recents` rewind cases (test/adapters/claude/recents-navigation.test.ts):
   // an open that pushed two history entries leaves the home one step further back than a single
   // `back()` reaches. Fake timers, because the retry interval is the real multi-second one.
@@ -282,7 +291,11 @@ describe('Claude navigation openers', () => {
         pollMs: 100,
         timeoutMs: 15000,
       });
-      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(backs.count).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(backs.count).toBe(2);
+      await vi.advanceTimersByTimeAsync(2000);
 
       await settled;
       expect(state.pathname).toBe(PROJECT_HOME_PATH);
@@ -307,6 +320,7 @@ describe('Claude navigation openers', () => {
       const rejection = expect(settled).rejects.toBeInstanceOf(ExtractionError);
       await vi.advanceTimersByTimeAsync(16000);
       await rejection;
+      await expect(settled).rejects.toHaveProperty('message', ERR_CLAUDE_PROJECT_HOME_TIMED_OUT);
 
       expect(backs.count).toBe(3);
     } finally {
