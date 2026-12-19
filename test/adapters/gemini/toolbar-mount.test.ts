@@ -65,7 +65,7 @@ describe('geminiAdapter.toolbarAnchor', () => {
     const mount = geminiAdapter.toolbarMount?.(doc) ?? null;
     const anchor = geminiAdapter.toolbarAnchor?.(doc) ?? null;
     expect(anchor).not.toBeNull();
-    expect(mount?.contains(anchor as Node)).toBe(true);
+    expect(mount?.contains(anchor)).toBe(true);
   });
 
   it('returns null when the control is absent', () => {
