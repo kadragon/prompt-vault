@@ -597,58 +597,60 @@ function findProjectConversationAnchor(id: string): HTMLAnchorElement | null {
   return null;
 }
 
+/**
+ * A redirect can leave the list more than one history entry back. Retry only while off
+ * its route: once there, a slow list needs time to render and another back() would leave it.
+ * Each track decides which route and content count, and reports its own localized errors.
+ */
+async function rewindToList(
+  onListRoute: () => boolean,
+  listReady: () => boolean,
+  pollMs: number,
+  timeoutMs: number,
+): Promise<'ready' | 'history-unavailable' | 'timed-out'> {
+  // An already-open list must never start rewinding, even if the route changes during the wait.
+  let rewind: (() => void) | null = null;
+  let backSteps = 0;
+  let lastBackAt = 0;
+  if (!onListRoute()) {
+    const historyObject = ownerDocument(document)?.defaultView?.history ?? globalThis.history;
+    if (!historyObject?.back) return 'history-unavailable';
+    rewind = historyObject.back.bind(historyObject);
+    rewind();
+    backSteps = 1;
+    lastBackAt = Date.now();
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await delay(pollMs);
+    if (onListRoute()) {
+      if (listReady()) return 'ready';
+      continue;
+    }
+    if (rewind && backSteps < MAX_RETURN_BACK_STEPS && Date.now() - lastBackAt >= RETURN_BACK_RETRY_MS) {
+      rewind();
+      backSteps++;
+      lastBackAt = Date.now();
+    }
+  }
+  return 'timed-out';
+}
+
 /** Return to the cached measured project home before opening another project member. */
 async function returnToProjectHome(homeUrl: string | null, pollMs: number, timeoutMs: number): Promise<void> {
   if (!homeUrl) {
     throw new ExtractionError(ERR_CLAUDE_PROJECT_HOME_URL_MISSING);
   }
   const homePath = new URL(homeUrl, location.origin).pathname;
-  // Only navigate when the page actually left the project home. Firing `back()` while already
-  // there pops to the PREVIOUS entry — a `/chat/<id>` route — and the wait below would then
-  // poll for a home the call itself just abandoned. A home whose table is still hydrating only
-  // needs waiting out.
-  // Set only when a rewind was actually owed, so the already-there case still fires no `back()`
-  // at all — and cannot start retrying one either.
-  let rewind: (() => void) | null = null;
-  let backSteps = 0;
-  let lastBackAt = 0;
-  if (currentPageUrlPath() !== homePath) {
-    const historyObject = ownerDocument(document)?.defaultView?.history ?? globalThis.history;
-    if (!historyObject?.back) {
-      throw new ExtractionError(ERR_CLAUDE_PROJECT_HOME_HISTORY_UNAVAILABLE);
-    }
-    rewind = historyObject.back.bind(historyObject);
-    rewind();
-    backSteps = 1;
-    lastBackAt = Date.now();
-  }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await delay(pollMs);
-    if (currentPageUrlPath() === homePath && resolveProjectTable(document)) {
-      return;
-    }
-    // One `back()` assumes the member's open pushed exactly one history entry. When it pushed
-    // two (a post-load URL rewrite, a redirect), the home is one further back and polling alone
-    // can never reach it — so rewind again instead of burning the rest of the timeout. Capped at
-    // `MAX_RETURN_BACK_STEPS`, since every step past the pushed entry walks the user's own history.
-    // Gated on still being OFF the home route: once `back()` has landed there, a table that is
-    // merely slow to hydrate only needs waiting out, and rewinding again would walk off the home
-    // the call just reached — turning a slow success into a timeout two entries deep in the
-    // user's history. The intermediate route this retry exists for is never the home, so the
-    // two-entry recovery is unaffected.
-    if (
-      rewind &&
-      currentPageUrlPath() !== homePath &&
-      backSteps < MAX_RETURN_BACK_STEPS &&
-      Date.now() - lastBackAt >= RETURN_BACK_RETRY_MS
-    ) {
-      rewind();
-      backSteps++;
-      lastBackAt = Date.now();
-    }
-  }
-  throw new ExtractionError(ERR_CLAUDE_PROJECT_HOME_TIMED_OUT);
+  const result = await rewindToList(
+    () => currentPageUrlPath() === homePath,
+    () => resolveProjectTable(document) !== null,
+    pollMs,
+    timeoutMs,
+  );
+  if (result === 'history-unavailable') throw new ExtractionError(ERR_CLAUDE_PROJECT_HOME_HISTORY_UNAVAILABLE);
+  if (result === 'timed-out') throw new ExtractionError(ERR_CLAUDE_PROJECT_HOME_TIMED_OUT);
 }
 
 /** Optional project-track return hook used by the generic bulk driver after the batch. */
@@ -837,56 +839,16 @@ function isRecentsHomeRoute(expectedPath?: string): boolean {
     (expectedPath === undefined || location.pathname.replace(/\/$/, '') === expectedPath);
 }
 
-/**
- * Return to history before opening the next member. A twin of `returnToProjectHome` rather
- * than a shared generic: that function waits on `selectors.projectTable` and carries the project
- * track's own user-facing wording, and parameterizing it would mean threading both a table
- * resolver and a message bundle through a two-caller helper — more coupling than the ~15 shared
- * lines are worth, and it would put the shipped project error strings at risk for no gain.
- *
- * Member opens can restore either measured history route. The final return supplies its
- * originating pathname, so history.back must restore that route and its readable rows.
- */
+/** Wait for readable rows on either history alias, or the originating path on final return. */
 async function returnToRecents(pollMs: number, timeoutMs: number, expectedPath?: string): Promise<void> {
-  // Only navigate when the page is off the requested history route. Firing `back()` while there
-  // pops to the PREVIOUS entry — a `/chat/<id>` route — and the wait below would then poll for a
-  // page the call itself just abandoned. A list still hydrating only needs waiting out.
-  // Set only when a rewind was actually owed, so the already-there case still fires no `back()`
-  // at all — and cannot start retrying one either.
-  let rewind: (() => void) | null = null;
-  let backSteps = 0;
-  let lastBackAt = 0;
-  if (!isRecentsHomeRoute(expectedPath)) {
-    const historyObject = ownerDocument(document)?.defaultView?.history ?? globalThis.history;
-    if (!historyObject?.back) {
-      throw new ExtractionError(ERR_CLAUDE_RECENTS_HISTORY_UNAVAILABLE);
-    }
-    rewind = historyObject.back.bind(historyObject);
-    rewind();
-    backSteps = 1;
-    lastBackAt = Date.now();
-  }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await delay(pollMs);
-    if (isRecentsHomeRoute(expectedPath) && hasReadableRecentsConversations()) return;
-    // Same two-entry recovery as `returnToProjectHome`: when the open pushed a second history
-    // entry, `/recents` is one further back and polling alone never reaches it. Capped, because
-    // each step past the pushed entry rewinds the user's own history. Gated on still being off
-    // `/recents` for the same reason as the twin: a landed-but-hydrating list needs waiting out,
-    // not another rewind.
-    if (
-      rewind &&
-      !isRecentsHomeRoute(expectedPath) &&
-      backSteps < MAX_RETURN_BACK_STEPS &&
-      Date.now() - lastBackAt >= RETURN_BACK_RETRY_MS
-    ) {
-      rewind();
-      backSteps++;
-      lastBackAt = Date.now();
-    }
-  }
-  throw new ExtractionError(ERR_CLAUDE_RECENTS_RETURN_TIMED_OUT);
+  const result = await rewindToList(
+    () => isRecentsHomeRoute(expectedPath),
+    hasReadableRecentsConversations,
+    pollMs,
+    timeoutMs,
+  );
+  if (result === 'history-unavailable') throw new ExtractionError(ERR_CLAUDE_RECENTS_HISTORY_UNAVAILABLE);
+  if (result === 'timed-out') throw new ExtractionError(ERR_CLAUDE_RECENTS_RETURN_TIMED_OUT);
 }
 
 /** Optional return hook used by the generic bulk driver after the batch (back to `/recents`). */
