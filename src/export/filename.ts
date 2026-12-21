@@ -84,7 +84,7 @@ function utf8Length(text: string): number {
 }
 
 // Local calendar date as YYYYMMDD, zero-padded.
-function yyyymmdd(now: Date): string {
+export function yyyymmdd(now: Date): string {
   const y = now.getFullYear().toString().padStart(4, '0');
   const m = (now.getMonth() + 1).toString().padStart(2, '0');
   const d = now.getDate().toString().padStart(2, '0');

@@ -119,6 +119,18 @@ export function sharePanelRemoveTermLabel(term: string): string {
 export const SHARE_NEUTRAL_TITLE = m('shareNeutralTitle');
 
 // Selection-panel chrome.
+export const BUNDLE_OPTION = m('bundleOption');
+export const BUNDLE_NOTICE = m('bundleNotice');
+export const BUNDLE_TOO_MANY = m('bundleTooMany');
+export const BUNDLE_TOO_LARGE = m('bundleTooLarge');
+export const BUNDLE_EXTRACTION_FAILED = m('bundleExtractionFailed');
+
+export function bundleSummaryMessage(included: number, total: number): string {
+  return included === total
+    ? m('bundleComplete', [String(total)])
+    : m('bundlePartial', [String(total), String(included)]);
+}
+
 export const BULK_PANEL_TITLE = m('bulkPanelTitle');
 export const BULK_PANEL_FORMAT_LABEL = m('bulkPanelFormatLabel');
 export const BULK_PANEL_SELECT_ALL = m('bulkPanelSelectAll');

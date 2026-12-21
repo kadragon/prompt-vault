@@ -195,6 +195,47 @@
       }
     }
   },
+  "bundleOption": {
+    "message": "1つのJSONファイルにまとめる",
+    "description": "Bulk export format option"
+  },
+  "bundleNotice": {
+    "message": "会話は最大100件、ファイルは最大20 MiBです。会話の全文が含まれるため、共有フォルダや公開リポジトリには保存しないでください。",
+    "description": "Bundle limits and privacy reminder"
+  },
+  "bundleTooMany": {
+    "message": "会話は100件まで選択できます。",
+    "description": "Selection limit exceeded"
+  },
+  "bundleTooLarge": {
+    "message": "追加するとファイルが20 MiBを超えるため除外しました",
+    "description": "Reason for an omitted conversation"
+  },
+  "bundleExtractionFailed": {
+    "message": "会話を取得できませんでした",
+    "description": "Reason for an extraction failure"
+  },
+  "bundleComplete": {
+    "message": "全$total$件を含むバックアップのダウンロードをリクエストしました。",
+    "description": "Download requested with every conversation included",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      }
+    }
+  },
+  "bundlePartial": {
+    "message": "部分バックアップ（$total$ 件中 $included$ 件）をダウンロードするようブラウザに要求しました。",
+    "description": "Download requested with omissions",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      },
+      "included": {
+        "content": "$2"
+      }
+    }
+  },
   "bulkSummarySaved": {
     "message": "$total$ 件中 $succeeded$ 件を保存しました。",
     "description": "Final summary line after a batch: how many succeeded.",

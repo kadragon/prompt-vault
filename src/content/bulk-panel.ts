@@ -8,10 +8,14 @@
 // the cross-conversation navigation a batch performs (it is mounted on <body>).
 
 import type { IncompleteCause, SidebarConversation } from '../core/sidebar';
-import type { ExportFormat } from './save-conversation';
-import type { BulkExportSummary } from './bulk-export';
+import { MAX_BUNDLE_ITEMS } from '../export/json-bundle';
+import type { BulkExportSummary, BulkFormat } from './bulk-export';
 import { createModal } from './modal';
 import {
+  BUNDLE_NOTICE,
+  BUNDLE_OPTION,
+  BUNDLE_TOO_MANY,
+  bundleSummaryMessage,
   BULK_EMPTY_MESSAGE,
   bulkListErrorMessage,
   BULK_PANEL_CANCEL,
@@ -36,12 +40,11 @@ export const BULK_PANEL_ID = 'prompt-vault-bulk-panel';
 // The scope notice's id, so the dialog can name it as its accessible description.
 const NOTICE_ID = 'prompt-vault-bulk-panel-notice';
 
-// The formats the picker offers, in display order (labels are self-explanatory and
-// need no i18n string of their own — they are the file extensions).
-const FORMAT_OPTIONS: ReadonlyArray<{ value: ExportFormat; label: string }> = [
+const FORMAT_OPTIONS: ReadonlyArray<{ value: BulkFormat; label: string }> = [
   { value: 'md', label: 'Markdown (.md)' },
   { value: 'pdf', label: 'PDF (.pdf)' },
   { value: 'json', label: 'JSON (.json)' },
+  { value: 'json-bundle', label: BUNDLE_OPTION },
   { value: 'html', label: 'HTML (.html)' },
 ];
 
@@ -55,7 +58,7 @@ export interface BulkPanelDeps {
    */
   run: (
     selected: SidebarConversation[],
-    format: ExportFormat,
+    format: BulkFormat,
     onProgress: (current: number, total: number, title: string) => void,
   ) => Promise<BulkExportSummary>;
   /**
@@ -246,6 +249,7 @@ function renderSelection(
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '12px',
+    flexWrap: 'wrap',
     padding: '12px 20px',
     borderBottom: '1px solid #f0f0f0',
   });
@@ -270,7 +274,10 @@ function renderSelection(
   const selectAll = checkbox(doc);
   selectAllWrap.append(selectAll, BULK_PANEL_SELECT_ALL);
 
-  controls.append(formatWrap, selectAllWrap);
+  const hint = doc.createElement('div');
+  Object.assign(hint.style, { flexBasis: '100%', fontSize: '13px' });
+  hint.setAttribute('role', 'status');
+  controls.append(formatWrap, selectAllWrap, hint);
   dialog.appendChild(controls);
 
   // Scrollable conversation checklist. `shown` is the working list backing the rows,
@@ -283,7 +290,8 @@ function renderSelection(
 
   // Declared before `appendRow` so its per-row change listener can call them; invoked
   // only after every const below is initialized, so there is no TDZ hazard.
-  const selectedIds = (): Set<string> => new Set(checkboxes.filter((b) => b.checked).map((b) => b.value));
+  // Map insertion order tracks individual picks, including uncheck and reselect.
+  const picks = new Map<string, SidebarConversation>();
   const syncSelectAll = (): void => {
     selectAll.checked = checkboxes.length > 0 && checkboxes.every((c) => c.checked);
   };
@@ -310,6 +318,8 @@ function renderSelection(
     list.appendChild(row);
     checkboxes.push(box);
     box.addEventListener('change', () => {
+      if (box.checked) picks.set(conversation.id, conversation);
+      else picks.delete(conversation.id);
       syncSelectAll();
       refreshExport();
     });
@@ -335,7 +345,7 @@ function renderSelection(
 
   // Status line (progress / summary), hidden until a run starts.
   const status = doc.createElement('div');
-  Object.assign(status.style, { padding: '0 20px', fontSize: '13px', color: '#444444' });
+  Object.assign(status.style, { padding: '0 20px', fontSize: '13px', color: '#444444', overflowY: 'auto', overflowWrap: 'anywhere' });
   dialog.appendChild(status);
 
   // Footer: Cancel + Export.
@@ -346,15 +356,25 @@ function renderSelection(
   dialog.appendChild(footer);
 
   const refreshExport = (): void => {
-    const count = checkboxes.filter((b) => b.checked).length;
+    const count = picks.size;
+    const bundle = formatSelect.value === 'json-bundle';
+    const overLimit = bundle && count > MAX_BUNDLE_ITEMS;
+    hint.hidden = !bundle;
+    hint.textContent = bundle ? (overLimit ? BUNDLE_TOO_MANY : BUNDLE_NOTICE) : '';
     exportBtn.textContent = bulkExportButtonLabel(count);
-    exportBtn.disabled = count === 0;
-    exportBtn.style.opacity = count === 0 ? '0.5' : '1';
-    exportBtn.style.cursor = count === 0 ? 'default' : 'pointer';
+    exportBtn.disabled = count === 0 || overLimit;
+    exportBtn.style.opacity = exportBtn.disabled ? '0.5' : '1';
+    exportBtn.style.cursor = exportBtn.disabled ? 'default' : 'pointer';
   };
   refreshExport();
 
+  formatSelect.addEventListener('change', refreshExport);
   selectAll.addEventListener('change', () => {
+    if (selectAll.checked) {
+      for (const chat of shown) picks.set(chat.id, chat);
+    } else {
+      picks.clear();
+    }
     for (const b of checkboxes) b.checked = selectAll.checked;
     refreshExport();
   });
@@ -378,13 +398,14 @@ function renderSelection(
 
   cancel.addEventListener('click', close);
   exportBtn.addEventListener('click', () => {
-    const ids = selectedIds();
-    const selected = shown.filter((c) => ids.has(c.id));
+    const selected = formatSelect.value === 'json-bundle'
+      ? [...picks.values()]
+      : shown.filter((c) => picks.has(c.id));
     if (selected.length === 0) return;
     batchStarted = true;
     void runBatch(doc, {
       selected,
-      format: formatSelect.value as ExportFormat,
+      format: formatSelect.value as BulkFormat,
       deps,
       status,
       controls: [selectAll, formatSelect, exportBtn, cancel, ...(loadMoreBtn ? [loadMoreBtn] : []), ...checkboxes],
@@ -450,7 +471,7 @@ function bindLoadMore(
 
 interface RunBatchArgs {
   selected: SidebarConversation[];
-  format: ExportFormat;
+  format: BulkFormat;
   deps: BulkPanelDeps;
   status: HTMLElement;
   /** Every interactive control, disabled for the duration of the run. */
@@ -480,7 +501,7 @@ async function runBatch(doc: Document, args: RunBatchArgs): Promise<void> {
 
   try {
     const summary = await deps.run(selected, format, onProgress);
-    renderSummary(doc, status, summary);
+    renderSummary(doc, status, summary, format);
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
@@ -498,11 +519,13 @@ async function runBatch(doc: Document, args: RunBatchArgs): Promise<void> {
  * failure means no file, a warning means a file with tofu boxes in it. Collapsing them
  * would either hide the warnings or overstate them as failures.
  */
-function renderSummary(doc: Document, status: HTMLElement, summary: BulkExportSummary): void {
+function renderSummary(doc: Document, status: HTMLElement, summary: BulkExportSummary, format: BulkFormat): void {
   status.textContent = '';
   const hasDetail = summary.failed.length > 0 || summary.warnings.length > 0;
   const line = doc.createElement('div');
-  line.textContent = bulkSummaryMessage(summary.succeeded, summary.total, summary.failed.length);
+  line.textContent = format === 'json-bundle'
+    ? bundleSummaryMessage(summary.succeeded, summary.total)
+    : bulkSummaryMessage(summary.succeeded, summary.total, summary.failed.length);
   Object.assign(line.style, { fontWeight: '600', marginBottom: hasDetail ? '6px' : '0' });
   status.appendChild(line);
 

@@ -195,6 +195,47 @@
       }
     }
   },
+  "bundleOption": {
+    "message": "合併為單一 JSON 檔",
+    "description": "Bulk export format option"
+  },
+  "bundleNotice": {
+    "message": "最多可選取 100 則對話，檔案大小上限為 20 MiB。檔案含對話全文，請勿存放於共用資料夾或公開的程式碼儲存庫。",
+    "description": "Bundle limits and privacy reminder"
+  },
+  "bundleTooMany": {
+    "message": "請選取 100 則以內的對話。",
+    "description": "Selection limit exceeded"
+  },
+  "bundleTooLarge": {
+    "message": "加入後檔案將超過 20 MiB",
+    "description": "Reason for an omitted conversation"
+  },
+  "bundleExtractionFailed": {
+    "message": "無法擷取對話",
+    "description": "Reason for an extraction failure"
+  },
+  "bundleComplete": {
+    "message": "已向瀏覽器要求下載備份，內含全部 $total$ 則對話。",
+    "description": "Download requested with every conversation included",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      }
+    }
+  },
+  "bundlePartial": {
+    "message": "部分備份 · 共 $total$ 則對話，已收錄 $included$ 則。已向瀏覽器要求下載。",
+    "description": "Download requested with omissions",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      },
+      "included": {
+        "content": "$2"
+      }
+    }
+  },
   "bulkSummarySaved": {
     "message": "已儲存 $succeeded$ 則，共 $total$ 則。",
     "description": "Final summary line after a batch: how many succeeded.",

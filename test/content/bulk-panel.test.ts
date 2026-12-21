@@ -1,8 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Window } from 'happy-dom';
 import type { SidebarConversation } from '../../src/core/sidebar';
-import type { ExportFormat } from '../../src/content/save-conversation';
-import type { BulkExportSummary } from '../../src/content/bulk-export';
+import type { BulkExportSummary, BulkFormat } from '../../src/content/bulk-export';
 import { openBulkPanel, BULK_PANEL_ID, type BulkPanelDeps } from '../../src/content/bulk-panel';
 import { bulkLoadMoreIncompleteMessage, bulkLoadMoreRateLimitedMessage, bulkLoadMoreProgressMessage } from '../../src/strings';
 
@@ -46,7 +45,7 @@ function deps(summary: BulkExportSummary, list: SidebarConversation[] = CONVS): 
   const run = vi.fn(
     (
       selected: SidebarConversation[],
-      _format: ExportFormat,
+      _format: BulkFormat,
       onProgress: (c: number, t: number, title: string) => void,
     ) => {
       onProgress(0, selected.length, selected[0].title);
@@ -259,6 +258,39 @@ describe('openBulkPanel', () => {
     expect(checkboxes(panel)[0].checked).toBe(false);
   });
 
+  it('bundles in pick order and reports a partial download request', async () => {
+    const doc = freshDoc();
+    const d = deps({ total: 2, succeeded: 1, failed: [{ title: 'Alpha', error: 'Failed' }], warnings: [] });
+    openBulkPanel(doc, d);
+    const panel = panelOf(doc);
+    const picker = panel.querySelector('select')!;
+    picker.value = 'json-bundle';
+    picker.dispatchEvent(new doc.defaultView!.Event('change'));
+    expect(panel.textContent).toContain('Keep this file private');
+    check(checkboxes(panel)[3]);
+    check(checkboxes(panel)[1]);
+    buttonByText(panel, 'Export 2 selected').click();
+    await flush();
+    expect(d.run).toHaveBeenCalledWith([CONVS[2], CONVS[0]], 'json-bundle', expect.any(Function));
+    expect(panel.textContent).toContain('Partial backup · Included 1 of 2. Download requested.');
+    expect(panel.textContent).toContain('Alpha: Failed');
+  });
+
+  it('lets users correct an excessive bundle selection before starting', () => {
+    const doc = freshDoc();
+    const list = Array.from({ length: 101 }, (_, i) => ({ ...CONVS[0], id: String(i) }));
+    openBulkPanel(doc, deps({ total: 0, succeeded: 0, failed: [], warnings: [] }, list));
+    const panel = panelOf(doc);
+    check(checkboxes(panel)[0]);
+    const picker = panel.querySelector('select')!;
+    picker.value = 'json-bundle';
+    picker.dispatchEvent(new doc.defaultView!.Event('change'));
+    expect(buttonByText(panel, 'Export 101 selected').disabled).toBe(true);
+    expect(panel.textContent).toContain('Select at most 100');
+    checkboxes(panel)[1].click();
+    expect(buttonByText(panel, 'Export 100 selected').disabled).toBe(false);
+  });
+
   it('runs the batch for exactly the selected conversations in the chosen format', async () => {
     const doc = freshDoc();
     const d = deps({ total: 2, succeeded: 2, failed: [], warnings: [] });
@@ -272,7 +304,7 @@ describe('openBulkPanel', () => {
     await flush();
 
     expect(d.run).toHaveBeenCalledTimes(1);
-    const [selected, format] = d.run.mock.calls[0] as [SidebarConversation[], ExportFormat, unknown];
+    const [selected, format] = d.run.mock.calls[0] as [SidebarConversation[], BulkFormat, unknown];
     expect(selected.map((c) => c.id)).toEqual(['a', 'c']);
     expect(format).toBe('pdf');
   });
@@ -333,7 +365,7 @@ describe('openBulkPanel', () => {
     check(checkboxes(panel)[1]);
     buttonByText(panel, 'Export 1 selected').click();
     await flush();
-    expect((d.run.mock.calls[0] as [unknown, ExportFormat])[1]).toBe('md');
+    expect((d.run.mock.calls[0] as [unknown, BulkFormat])[1]).toBe('md');
   });
 
   it('dims the Export button while nothing is selected and restores it once something is', () => {
@@ -531,7 +563,7 @@ describe('openBulkPanel', () => {
     const doc = freshDoc();
     let resolveLoad!: (list: SidebarConversation[]) => void;
     const run = vi.fn(
-      (selected: SidebarConversation[], _f: ExportFormat, onProgress: (c: number, t: number, title: string) => void) => {
+      (selected: SidebarConversation[], _f: BulkFormat, onProgress: (c: number, t: number, title: string) => void) => {
         onProgress(0, selected.length, selected[0].title);
         return new Promise<BulkExportSummary>(() => {}); // batch stays in flight
       },
@@ -612,7 +644,7 @@ describe('openBulkPanel', () => {
     let resolveLoad!: (list: SidebarConversation[]) => void;
     let onProgress: ((loaded: number) => void) | undefined;
     const run = vi.fn(
-      (selected: SidebarConversation[], _f: ExportFormat, batchProgress: (c: number, t: number, title: string) => void) => {
+      (selected: SidebarConversation[], _f: BulkFormat, batchProgress: (c: number, t: number, title: string) => void) => {
         batchProgress(0, selected.length, selected[0].title);
         return new Promise<BulkExportSummary>(() => {}); // batch stays in flight
       },

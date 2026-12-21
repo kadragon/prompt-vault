@@ -195,6 +195,47 @@
       }
     }
   },
+  "bundleOption": {
+    "message": "合并为一个 JSON 文件",
+    "description": "Bulk export format option"
+  },
+  "bundleNotice": {
+    "message": "最多可选 100 个对话，文件大小上限为 20 MiB。文件含对话原文，请勿保存到共享文件夹或公开代码仓库。",
+    "description": "Bundle limits and privacy reminder"
+  },
+  "bundleTooMany": {
+    "message": "最多可选 100 个对话。",
+    "description": "Selection limit exceeded"
+  },
+  "bundleTooLarge": {
+    "message": "加入后文件将超过 20 MiB",
+    "description": "Reason for an omitted conversation"
+  },
+  "bundleExtractionFailed": {
+    "message": "无法提取对话",
+    "description": "Reason for an extraction failure"
+  },
+  "bundleComplete": {
+    "message": "已请求下载包含全部 $total$ 个对话的备份。",
+    "description": "Download requested with every conversation included",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      }
+    }
+  },
+  "bundlePartial": {
+    "message": "部分备份 · 已收录 $total$ 个对话中的 $included$ 个。已请求下载。",
+    "description": "Download requested with omissions",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      },
+      "included": {
+        "content": "$2"
+      }
+    }
+  },
   "bulkSummarySaved": {
     "message": "已保存 $succeeded$ 个，共 $total$ 个。",
     "description": "Final summary line after a batch: how many succeeded.",

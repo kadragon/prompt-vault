@@ -195,6 +195,47 @@
       }
     }
   },
+  "bundleOption": {
+    "message": "JSON 한 파일로 묶기",
+    "description": "Bulk export format option"
+  },
+  "bundleNotice": {
+    "message": "최대 100건 · 20 MiB. 대화 원문이 담기므로 공유 폴더나 공개 저장소에 두지 마세요.",
+    "description": "Bundle limits and privacy reminder"
+  },
+  "bundleTooMany": {
+    "message": "대화는 한 파일에 최대 100건까지 담을 수 있습니다.",
+    "description": "Selection limit exceeded"
+  },
+  "bundleTooLarge": {
+    "message": "이 대화를 포함하면 파일 크기가 20 MiB를 넘어 제외했습니다.",
+    "description": "Reason for an omitted conversation"
+  },
+  "bundleExtractionFailed": {
+    "message": "대화를 추출하지 못했습니다.",
+    "description": "Reason for an extraction failure"
+  },
+  "bundleComplete": {
+    "message": "전체 $total$건을 담은 백업 파일의 다운로드를 요청했습니다.",
+    "description": "Download requested with every conversation included",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      }
+    }
+  },
+  "bundlePartial": {
+    "message": "부분 백업 · $total$건 중 $included$건 포함 · 다운로드를 요청했습니다.",
+    "description": "Download requested with omissions",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      },
+      "included": {
+        "content": "$2"
+      }
+    }
+  },
   "bulkSummarySaved": {
     "message": "$total$개 중 $succeeded$개 저장했습니다.",
     "description": "Final summary line after a batch: how many succeeded.",
