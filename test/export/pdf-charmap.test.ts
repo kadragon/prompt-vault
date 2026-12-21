@@ -9,7 +9,7 @@ import {
 import { NFKC_FALLBACKS } from '../../src/export/pdf-charmap-generated';
 import { COVERED_RANGES } from '../../src/export/pdf-coverage-generated';
 import { isCodePointCovered } from '../../src/export/pdf';
-import { deriveCoverageRanges, deriveNfkcFallbacks } from '../../scripts/pdf-charmap-rule.mjs';
+import { deriveCoverageRanges, deriveNfkcFallbacks, normalizeNfkc17 } from '../../scripts/pdf-charmap-rule.mjs';
 
 // fontkit ships no type declarations, so it is required untyped and narrowed here.
 // It is the same shaper pdfkit (and therefore pdfmake) uses, so asking it which code
@@ -110,6 +110,11 @@ describe('the PDF fallback table', () => {
     expect(identity).toEqual([]);
   });
 
+  it('uses Unicode 17 assignments on both older and newer Node releases', () => {
+    expect(normalizeNfkc17('\uA7F1')).toBe('S');
+    expect(normalizeNfkc17('\u209D')).toBe('\u209D');
+  });
+
   it('matches the generated table re-derived from the current font files', () => {
     // The guard against silent drift: swap in a font with different coverage and the
     // committed table stops matching what the rule produces from it.
@@ -118,7 +123,7 @@ describe('the PDF fallback table', () => {
 
   it('curates only characters Unicode gives no usable decomposition for', () => {
     const decomposable = Object.keys(CURATED_FALLBACKS).filter((char) => {
-      const nfkc = char.normalize('NFKC');
+      const nfkc = normalizeNfkc17(char);
       return nfkc !== char && covers(nfkc);
     });
     expect(decomposable).toEqual([]);

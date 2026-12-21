@@ -23,6 +23,7 @@ declare module 'pdfmake/build/pdfmake' {
 // its test (scripts/pdf-charmap-rule.mjs). It lives outside `src` — a build-time rule,
 // not shipped code — so it is declared here rather than typechecked in place.
 declare module '*/pdf-charmap-rule.mjs' {
+  export function normalizeNfkc17(char: string): string;
   export function deriveNfkcFallbacks(
     hasGlyph: (codePoint: number) => boolean,
   ): Record<string, string>;
