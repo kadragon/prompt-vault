@@ -11,6 +11,18 @@
 // substitution would trade one tofu box for another, and rewriting a character the
 // font can already draw would be a regression, not a fix.
 
+import assigned from 'regenerate-unicode-properties/Binary_Property/Assigned.js';
+import unicodeVersion from 'regenerate-unicode-properties/unicode-version.js';
+
+if (unicodeVersion !== '17.0.0') throw new Error('PDF fallbacks require Unicode 17.0.0 assignment data.');
+
+// Single code points only. Normalization is stable for assigned characters. Ignore
+// later assignments and supply the only new NFKC mapping in our scan since Unicode 16.
+export function normalizeNfkc17(char) {
+  if (!assigned.characters.contains(char.codePointAt(0))) return char;
+  return char === '\uA7F1' ? 'S' : char.normalize('NFKC');
+}
+
 /**
  * @internal Code point ranges scanned for missing-but-substitutable characters. The scan is
  * deliberately wide — everything from the first printable character through the
@@ -73,7 +85,7 @@ export function deriveNfkcFallbacks(hasGlyph) {
     for (let cp = start; cp <= end; cp++) {
       if (hasGlyph(cp)) continue;
       const char = String.fromCodePoint(cp);
-      const replacement = foldToAscii(char.normalize('NFKC'));
+      const replacement = foldToAscii(normalizeNfkc17(char));
       if (replacement === char) continue;
       if (![...replacement].every((c) => hasGlyph(c.codePointAt(0)))) continue;
       table[char] = replacement;

@@ -7,6 +7,7 @@
 // Producing and saving are isolated together per item (see `bulkExport`).
 
 import type { Conversation } from '../core/conversation';
+import { ExtractionError } from '../core/errors';
 import { yyyymmdd } from '../export/filename';
 import { createJsonBundle, MAX_BUNDLE_ITEMS } from '../export/json-bundle';
 import { BUNDLE_EXTRACTION_FAILED, BUNDLE_TOO_LARGE, BUNDLE_TOO_MANY } from '../strings';
@@ -118,7 +119,8 @@ export async function bulkExport(
         if (unsupported.length > 0) warnings.push({ title: target.title, unsupported });
       }
     } catch (error) {
-      failed.push({ title: target.title, error: bundle ? BUNDLE_EXTRACTION_FAILED : messageOf(error) });
+      const message = bundle && !(error instanceof ExtractionError) ? BUNDLE_EXTRACTION_FAILED : messageOf(error);
+      failed.push({ title: target.title, error: message });
     }
     if (i < targets.length - 1) await sleep(delayMs);
   }

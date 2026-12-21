@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import type { Conversation } from '../../src/core/conversation';
+import { ExtractionError } from '../../src/core/errors';
+import { BUNDLE_EXTRACTION_FAILED, ERR_GEMINI_STILL_GENERATING } from '../../src/strings';
 import { downloadTextFile, type ExportFormat } from '../../src/content/save-conversation';
 import { bulkExport, type BulkTarget } from '../../src/content/bulk-export';
 import { conversation } from '../fixtures/conversation';
@@ -30,6 +32,27 @@ function deps(save: (c: Conversation, f: ExportFormat, now: Date) => Promise<voi
 describe('bulkExport', () => {
   beforeEach(() => {
     vi.mocked(downloadTextFile).mockReset();
+  });
+
+  it('shows only trusted extraction guidance in the panel and only reason codes in the bundle', async () => {
+    const errors = [new ExtractionError(ERR_GEMINI_STILL_GENERATING), new Error('private details')];
+    const targets = errors.map((error, i) => ({
+      title: String(i), id: String(i), produce: () => Promise.reject(error),
+    }));
+    const summary = await bulkExport(targets, 'json-bundle', NOW, { sleep: vi.fn() });
+
+    expect(summary.failed).toEqual([
+      { title: '0', error: ERR_GEMINI_STILL_GENERATING },
+      { title: '1', error: BUNDLE_EXTRACTION_FAILED },
+    ]);
+    expect(JSON.parse(vi.mocked(downloadTextFile).mock.calls[0][2])).toEqual({
+      version: 1,
+      status: 'partial',
+      items: [
+        { id: '0', title: '0', included: false, reason: 'extraction_failed' },
+        { id: '1', title: '1', included: false, reason: 'extraction_failed' },
+      ],
+    });
   });
 
   it('requests one partial bundle with the failed middle selection in place', async () => {
