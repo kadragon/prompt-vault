@@ -1,9 +1,5 @@
 // Sequential bulk-export orchestrator: iterate a list of targets, produce+save each
-// one after another, and report a structured summary. Provider-agnostic and DOM-free
-// — every side effect (producing a conversation, saving it, the delay) is injected,
-// so the whole loop is unit-testable without real navigation, downloads, or timers.
-// This is the design's "bulk driver [that] just iterates conversations and reuses
-// [the export functions]" (docs/design/chatgpt-conversation-backup.md §Further Notes).
+// one after another, or request one JSON download after collecting the batch.
 //
 // Each target's `produce` is what makes the loop general: the live UI passes a
 // closure that navigates the sidebar to the conversation and extracts it, while a
@@ -11,7 +7,10 @@
 // Producing and saving are isolated together per item (see `bulkExport`).
 
 import type { Conversation } from '../core/conversation';
-import { saveConversation, type ExportFormat } from './save-conversation';
+import { yyyymmdd } from '../export/filename';
+import { createJsonBundle, MAX_BUNDLE_ITEMS } from '../export/json-bundle';
+import { BUNDLE_EXTRACTION_FAILED, BUNDLE_TOO_LARGE, BUNDLE_TOO_MANY } from '../strings';
+import { downloadTextFile, saveConversation, type ExportFormat } from './save-conversation';
 
 // Default spacing between saves. A browser prompts/throttles when a single page fires
 // many downloads in quick succession, so spacing the saves out makes a batch download
@@ -20,10 +19,13 @@ const DEFAULT_DELAY_MS = 300;
 
 /** One conversation to export: its display title (for progress/failure) and how to obtain it. */
 export interface BulkTarget {
+  id?: string;
   title: string;
   /** Obtain the full conversation to save (e.g. navigate to it and extract). May reject. */
   produce: () => Promise<Conversation>;
 }
+
+export type BulkFormat = ExportFormat | 'json-bundle';
 
 export interface BulkExportDeps {
   /** Produce+save one conversation. Defaults to the real headless saver. */
@@ -90,12 +92,14 @@ export interface BulkExportSummary {
  */
 export async function bulkExport(
   targets: BulkTarget[],
-  format: ExportFormat,
+  format: BulkFormat,
   now: Date,
   deps: BulkExportDeps = {},
 ): Promise<BulkExportSummary> {
   const { save = saveConversation, sleep = defaultSleep, delayMs = DEFAULT_DELAY_MS, onProgress } = deps;
 
+  if (format === 'json-bundle' && targets.length > MAX_BUNDLE_ITEMS) throw new Error(BUNDLE_TOO_MANY);
+  const bundle = format === 'json-bundle' ? createJsonBundle(targets) : undefined;
   const failed: BulkFailure[] = [];
   const warnings: BulkWarning[] = [];
   let succeeded = 0;
@@ -105,15 +109,23 @@ export async function bulkExport(
     onProgress?.(i, targets.length, target.title);
     try {
       const conversation = await target.produce();
-      const unsupported = await save(conversation, format, now);
-      succeeded++;
-      if (unsupported.length > 0) warnings.push({ title: target.title, unsupported });
+      if (format === 'json-bundle') {
+        if (bundle?.include(i, conversation)) succeeded++;
+        else failed.push({ title: target.title, error: BUNDLE_TOO_LARGE });
+      } else {
+        const unsupported = await save(conversation, format, now);
+        succeeded++;
+        if (unsupported.length > 0) warnings.push({ title: target.title, unsupported });
+      }
     } catch (error) {
-      failed.push({ title: target.title, error: messageOf(error) });
+      failed.push({ title: target.title, error: bundle ? BUNDLE_EXTRACTION_FAILED : messageOf(error) });
     }
     if (i < targets.length - 1) await sleep(delayMs);
   }
 
+  if (bundle && targets.length) {
+    downloadTextFile(document, `prompt-vault-bundle-${yyyymmdd(now)}.json`, bundle.serialize(), 'application/json');
+  }
   return { total: targets.length, succeeded, failed, warnings };
 }
 

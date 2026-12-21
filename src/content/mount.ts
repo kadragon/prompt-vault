@@ -616,6 +616,7 @@ function driveBulkPanel(doc: Document, adapter: ConversationAdapter, track: Bulk
       exportInFlight = true;
       const startUrl = location.href;
       const targets: BulkTarget[] = selected.map((sidebar) => ({
+        id: sidebar.id,
         title: sidebar.title,
         produce: async () => {
           await track.open(sidebar.url);

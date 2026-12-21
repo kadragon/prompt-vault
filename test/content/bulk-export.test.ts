@@ -1,8 +1,11 @@
-import { describe, it, expect, vi } from 'vitest';
+// @vitest-environment happy-dom
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import type { Conversation } from '../../src/core/conversation';
-import type { ExportFormat } from '../../src/content/save-conversation';
+import { downloadTextFile, type ExportFormat } from '../../src/content/save-conversation';
 import { bulkExport, type BulkTarget } from '../../src/content/bulk-export';
 import { conversation } from '../fixtures/conversation';
+
+vi.mock('../../src/content/save-conversation', () => ({ saveConversation: vi.fn(), downloadTextFile: vi.fn() }));
 
 const chat = (title: string): Conversation => conversation({ title, url: `https://chatgpt.com/c/${title}` });
 
@@ -25,6 +28,78 @@ function deps(save: (c: Conversation, f: ExportFormat, now: Date) => Promise<voi
 }
 
 describe('bulkExport', () => {
+  beforeEach(() => {
+    vi.mocked(downloadTextFile).mockReset();
+  });
+
+  it('requests one partial bundle with the failed middle selection in place', async () => {
+    const targets = [
+      { ...target('z'), id: '3' },
+      { title: 'a', id: '2', produce: () => Promise.reject(new Error('private error')) },
+      { ...target('a'), id: '1' },
+    ];
+    const { save, sleep } = deps(() => Promise.resolve());
+    const summary = await bulkExport(targets, 'json-bundle', NOW, { save, sleep });
+
+    expect(downloadTextFile).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+    const [, filename, text, mime] = vi.mocked(downloadTextFile).mock.calls[0];
+    expect(filename).toBe('prompt-vault-bundle-20260717.json');
+    expect(mime).toBe('application/json');
+    expect(JSON.parse(text)).toEqual({
+      version: 1,
+      status: 'partial',
+      items: [
+        { id: '3', title: 'z', included: true, conversation: chat('z') },
+        { id: '2', title: 'a', included: false, reason: 'extraction_failed' },
+        { id: '1', title: 'a', included: true, conversation: chat('a') },
+      ],
+    });
+    expect(summary.succeeded).toBe(2);
+    expect(summary.failed).toHaveLength(1);
+  });
+
+  it('admits 100 selections and refuses 101 before extraction', async () => {
+    const produce = vi.fn(() => Promise.resolve(chat('a')));
+    const selected = Array.from({ length: 100 }, () => ({ title: 'a', produce }));
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    await expect(bulkExport([...selected, target('x')], 'json-bundle', NOW, { sleep })).rejects.toThrow();
+    expect(produce).not.toHaveBeenCalled();
+    expect(downloadTextFile).not.toHaveBeenCalled();
+
+    await bulkExport(selected, 'json-bundle', NOW, { sleep });
+    const bundle = JSON.parse(vi.mocked(downloadTextFile).mock.calls[0][2]) as { status: string; items: unknown[] };
+    expect(bundle.status).toBe('complete');
+    expect(bundle.items).toHaveLength(100);
+  });
+
+  it('omits a body that exceeds the remaining bytes and continues to the next selection', async () => {
+    const large = conversation({ messages: [{ role: 'user', content: 'a'.repeat(10 * 1024 * 1024) }] });
+    const produce = () => Promise.resolve(large);
+    const targets = [{ title: 'first', produce }, { title: 'second', produce }, target('last')];
+    const summary = await bulkExport(targets, 'json-bundle', NOW, { sleep: vi.fn() });
+    expect(summary.failed).toMatchObject([{ title: 'second' }]);
+    const text = vi.mocked(downloadTextFile).mock.calls[0][2];
+    expect(JSON.parse(text)).toMatchObject({
+      status: 'partial',
+      items: [{ included: true }, { included: false, reason: 'size_limit' }, { included: true }],
+    });
+  });
+
+  it('requests a failure manifest even when no selection could be extracted', async () => {
+    const broken = { title: 'a', produce: () => Promise.reject(new Error('failed')) };
+    const summary = await bulkExport([broken], 'json-bundle', NOW);
+    expect(summary.succeeded).toBe(0);
+    expect(JSON.parse(vi.mocked(downloadTextFile).mock.calls[0][2])).toMatchObject({
+      status: 'partial', items: [{ included: false, reason: 'extraction_failed' }],
+    });
+  });
+
+  it('propagates a rejected download request instead of reporting successes', async () => {
+    vi.mocked(downloadTextFile).mockImplementationOnce(() => { throw new Error('blocked'); });
+    await expect(bulkExport([target('a')], 'json-bundle', NOW)).rejects.toThrow('blocked');
+  });
+
   it('produces and saves every target in order and reports an all-success summary', async () => {
     const saved: string[] = [];
     const { save, sleep } = deps((c) => {

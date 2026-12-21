@@ -195,6 +195,47 @@
       }
     }
   },
+  "bundleOption": {
+    "message": "One JSON file",
+    "description": "Bulk export format option"
+  },
+  "bundleNotice": {
+    "message": "Up to 100 chats · 20 MiB total. Keep this file private. Avoid shared folders and public repositories.",
+    "description": "Bundle limits and privacy reminder"
+  },
+  "bundleTooMany": {
+    "message": "Select at most 100 chats for one JSON file.",
+    "description": "Selection limit exceeded"
+  },
+  "bundleTooLarge": {
+    "message": "Adding this chat would exceed the 20 MiB file limit",
+    "description": "Reason for an omitted conversation"
+  },
+  "bundleExtractionFailed": {
+    "message": "Could not extract this chat",
+    "description": "Reason for an extraction failure"
+  },
+  "bundleComplete": {
+    "message": "Backup download requested. Chats included: $total$.",
+    "description": "Download requested with every conversation included",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      }
+    }
+  },
+  "bundlePartial": {
+    "message": "Partial backup · Included $included$ of $total$. Download requested.",
+    "description": "Download requested with omissions",
+    "placeholders": {
+      "total": {
+        "content": "$1"
+      },
+      "included": {
+        "content": "$2"
+      }
+    }
+  },
   "bulkSummarySaved": {
     "message": "Saved $succeeded$ of $total$.",
     "description": "Final summary line after a batch: how many succeeded.",
