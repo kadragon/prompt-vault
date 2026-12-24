@@ -1386,13 +1386,14 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     });
 
     it.each([
-      ['with a scroll container', true],
-      ['without one', false],
-    ])('does not wait on an indexed element outside the message list, %s', async (_case, hasContainer) => {
+      ['outside the message list', true, 'body'],
+      ['outside the message list, without a scroll container', false, 'body'],
+      ['inside a message', true, selectors.userMessage],
+    ])('does not wait on an indexed element %s', async (_case, hasContainer, parent) => {
       vi.useFakeTimers();
       const doc = page('data-is-streaming="false"');
       if (!hasContainer) doc.querySelector(selectors.scrollContainer)!.removeAttribute('data-autoscroll-container');
-      doc.body.insertAdjacentHTML('beforeend', '<nav><div data-index="30">Another chat</div></nav>');
+      doc.querySelector(parent)!.insertAdjacentHTML('beforeend', '<nav><div data-index="30">Another chat</div></nav>');
       const started = Date.now();
       const reading = collectVirtualizedTurns(doc);
       await vi.runAllTimersAsync();

@@ -1489,9 +1489,11 @@ function rowMountWatch(doc: Document): () => boolean {
     // must not pass for the newest message. The `messageArticle` test `readSnapshot` uses cannot
     // decide it: a row that is still mounting can lack that wrapper. The scroll container holds the
     // message list, so it decides when there is one. Otherwise the row must stand beside a row that
-    // is known to be a message.
+    // is known to be a message. An indexed element inside a row is part of that message.
     const container = doc.querySelector(selectors.scrollContainer);
-    const rows = Array.from(doc.querySelectorAll(selectors.turnRow));
+    const rows = Array.from(doc.querySelectorAll(selectors.turnRow)).filter(
+      (row) => !row.parentElement?.closest(selectors.turnRow),
+    );
     const isMessageRow = (row: Element): boolean =>
       row.querySelector(`${selectors.messageArticle}, ${selectors.turn}`) !== null;
     const lists = new Set(rows.filter(isMessageRow).map((row) => row.parentElement));
