@@ -544,6 +544,10 @@
     "message": "頁面上找不到任何訊息。可能是對話尚未載入，或 Claude 的頁面結構已變更，需要更新擷取選擇器。",
     "description": "Extraction error (Claude): no messages were found on the conversation page."
   },
+  "errClaudeConversationChanged": {
+    "message": "匯出過程中開啟了其他對話，因此未儲存任何內容。請返回要匯出的對話後再試一次。",
+    "description": "Extraction error (Claude): the page moved to a different conversation while the export was still reading the first one."
+  },
   "errClaudeStreamingSettleTimedOut": {
     "message": "載入完整對話時，等待 Claude 串流輸出結束逾時。對話可能仍在產生，或頁面結構已變更。請再試一次；如果問題持續發生，請回報。",
     "description": "Extraction error (Claude): while loading the full conversation, Claude never finished streaming within the time limit."

@@ -545,6 +545,10 @@
     "message": "No messages found on the page. The conversation may not have loaded, or Claude’s markup changed — extraction selectors need updating.",
     "description": "Extraction error (Claude): no messages were found on the conversation page."
   },
+  "errClaudeConversationChanged": {
+    "message": "Another conversation was opened while this one was being exported, so nothing was saved. Go back to the conversation you want and try again.",
+    "description": "Extraction error (Claude): the page moved to a different conversation while the export was still reading the first one."
+  },
   "errClaudeStreamingSettleTimedOut": {
     "message": "Timed out waiting for Claude’s streaming state to settle while loading the full conversation. The conversation may still be generating or its markup may have changed — try again, or report if this persists.",
     "description": "Extraction error (Claude): while loading the full conversation, Claude never finished streaming within the time limit."

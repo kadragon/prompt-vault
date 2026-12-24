@@ -1,10 +1,11 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Window } from 'happy-dom';
-import { collectVirtualizedTurns } from '../../../src/adapters/claude';
+import { collectVirtualizedTurns, extract } from '../../../src/adapters/claude';
 import { ExtractionError } from '../../../src/core/errors';
 import { selectors } from '../../../src/adapters/claude/selectors';
 import {
   ERR_CLAUDE_COMPLETION_MARKER_MISSING,
+  ERR_CLAUDE_CONVERSATION_CHANGED,
   ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT,
   ERR_CLAUDE_TURN_INDEX_MISSING,
   ERR_TURNS_UNREADABLE,
@@ -1120,7 +1121,7 @@ describe('collectVirtualizedTurns — recycling message list', () => {
   // written has to finish before the read, or fail the export.
   describe('one-shot fallback against a response still being written', () => {
     const page = (marker: string): Document => {
-      const window = new Window();
+      const window = new Window({ url: 'https://claude.ai/chat/a' });
       window.document.write(
         '<body><div data-autoscroll-container>' +
           '<div data-index="0"><div role="article" aria-setsize="2">' +
@@ -1134,6 +1135,27 @@ describe('collectVirtualizedTurns — recycling message list', () => {
 
     afterEach(() => {
       vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    // `extract` reads whatever the document holds when the wait ends, title and URL included.
+    it.each([
+      ['fails loud when another conversation opened during the wait', '/chat/b', false],
+      ['exports when only the query changed during the wait', '/chat/a?panel=1', true],
+    ])('%s', async (_name, nextUrl, exports) => {
+      vi.useFakeTimers();
+      const doc = page('data-is-streaming="true"');
+      vi.stubGlobal('document', doc);
+      setTimeout(() => {
+        doc.defaultView!.history.pushState({}, '', nextUrl);
+        doc.querySelector(selectors.streamMarker)!.setAttribute(selectors.streamStateAttr, 'false');
+      }, 5000);
+      const reading = extract();
+      const outcome = exports
+        ? expect(reading).resolves.toMatchObject({ messages: [{ role: 'user' }, { role: 'assistant' }] })
+        : expect(reading).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+      await vi.runAllTimersAsync();
+      await outcome;
     });
 
     it('fails loud when the response never finishes', async () => {

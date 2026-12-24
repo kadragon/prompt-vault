@@ -544,6 +544,10 @@
     "message": "페이지에서 메시지를 찾지 못했습니다. 대화가 아직 불러와지지 않았거나, Claude 페이지 구조가 바뀌어 추출 선택자를 고쳐야 할 수 있습니다.",
     "description": "Extraction error (Claude): no messages were found on the conversation page."
   },
+  "errClaudeConversationChanged": {
+    "message": "내보내는 동안 다른 대화로 이동해 저장하지 않았습니다. 원하는 대화로 돌아가 다시 시도해 주세요.",
+    "description": "Extraction error (Claude): the page moved to a different conversation while the export was still reading the first one."
+  },
   "errClaudeStreamingSettleTimedOut": {
     "message": "대화 전체를 불러오는 동안 Claude의 응답 스트리밍이 끝나기를 기다리다 시간이 초과되었습니다. 아직 응답을 생성 중이거나 페이지 구조가 바뀌었을 수 있습니다. 다시 시도해 보고, 계속되면 제보해 주세요.",
     "description": "Extraction error (Claude): while loading the full conversation, Claude never finished streaming within the time limit."

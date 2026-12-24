@@ -15,6 +15,7 @@ import {
   ERR_CLAUDE_ARTIFACT_ORPHAN,
   ERR_CLAUDE_ARTIFACT_ROOT_UNRECOGNIZED,
   ERR_CLAUDE_COMPLETION_MARKER_MISSING,
+  ERR_CLAUDE_CONVERSATION_CHANGED,
   ERR_CLAUDE_NOT_RECENTS_PAGE,
   ERR_CLAUDE_NO_MESSAGES,
   ERR_CLAUDE_OPEN_LINK_MISSING,
@@ -1022,10 +1023,17 @@ export async function extract(root: ParentNode = document, options: WalkOptions 
   // at once and off-screen turns are removed, so a single `querySelectorAll` sees a
   // fraction of the conversation. Collect by walking the viewport. Fixture roots are
   // fully materialized, so they use the one-shot read.
+  const startPath = pagePath(root);
   const messages =
     root === (globalThis as { document?: Document }).document
       ? await collectVirtualizedTurns(root as Document, options)
       : readSnapshot(root);
+
+  // Reading a live page can take a minute, and Claude swaps conversations inside the same
+  // document, so the turns, title and URL could belong to a chat the user opened meanwhile.
+  if (pagePath(root) !== startPath) {
+    throw new ExtractionError(ERR_CLAUDE_CONVERSATION_CHANGED);
+  }
 
   if (messages.length === 0) {
     throw new ExtractionError(ERR_CLAUDE_NO_MESSAGES);
@@ -1843,4 +1851,9 @@ function deriveTitle(root: ParentNode): string {
 
 function deriveUrl(root: ParentNode): string {
   return ownerDocument(root)?.defaultView?.location?.href ?? '';
+}
+
+/** The page's path, which names the open conversation; undefined for a detached root. */
+function pagePath(root: ParentNode): string | undefined {
+  return ownerDocument(root)?.defaultView?.location?.pathname;
 }
