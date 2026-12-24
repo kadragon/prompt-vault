@@ -105,6 +105,8 @@ interface Turn {
    * then the finished answer. Whether the live page passes through this state is unmeasured.
    */
   noTextUntilRound?: number;
+  /** The row exists but renders nothing at all, marker included, for the first N record() rounds. */
+  bareUntilRound?: number;
   /** A measured assistant artifact card outside `.standard-markdown`. */
   artifact?: { title: string; kind: string };
 }
@@ -162,6 +164,8 @@ function makeWindowedDoc({
   const container = {
     clientHeight,
     scrollHeight,
+    // Every row sits inside the scroll container, as it does live.
+    contains: (): boolean => true,
     get scrollTop(): number {
       return top;
     },
@@ -187,8 +191,9 @@ function makeWindowedDoc({
   const declaredTotal = (): number | null =>
     typeof setSize === 'function' ? setSize(rounds) : setSize;
 
+  const isBare = (t: Turn): boolean => t.bareUntilRound !== undefined && rounds <= t.bareUntilRound;
   const awaitingText = (t: Turn): boolean =>
-    t.noTextUntilRound !== undefined && rounds <= t.noTextUntilRound;
+    isBare(t) || (t.noTextUntilRound !== undefined && rounds <= t.noTextUntilRound);
 
   const streamValue = (t: Turn): 'true' | 'false' => {
     if (t.streamNeverSettles || awaitingText(t)) return 'true';
@@ -233,8 +238,15 @@ function makeWindowedDoc({
             };
       }
       if (sel === '[data-testid="action-bar-edit"]') return hasTiles(t) && !t.noEditBar ? {} : null;
+      const holdsTurn = !awaitingText(t) && !(hasTiles(t) && !t.content);
+      if (sel === `${selectors.messageArticle}, ${selectors.turn}`) {
+        return holdsTurn || declaredTotal() !== null ? {} : null;
+      }
+      if (sel === `${selectors.turn}, ${selectors.userActionBar}`) {
+        return holdsTurn || (hasTiles(t) && !t.noEditBar) ? {} : null;
+      }
       if (sel === selectors.assistantMarkdown) return t.role === 'assistant' && !awaitingText(t) ? {} : null;
-      if (sel === selectors.streamMarker && t.role === 'assistant' && !t.streamMissing) {
+      if (sel === selectors.streamMarker && t.role === 'assistant' && !t.streamMissing && !isBare(t)) {
         return {
           getAttribute: (name: string): string | null =>
             name === selectors.streamStateAttr ? streamValue(t) : null,
@@ -532,6 +544,52 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     await expect(
       collectVirtualizedTurns(makeWindowedDoc({ turns, setSize: 4 }), { stepDelayMs: 0, maxSteps: 20 }),
     ).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+  });
+
+  // Live, the answer's row exists for ~1.2s before its marker does (docs/live-dom-verification.md →
+  // Claude → 2026-07-29), so a bare newest row is first waited for (#197).
+  it.each([
+    ['older answers carry the marker', 4],
+    ['it is the first answer, so no row carries the marker', 2],
+  ])('waits for a newest row that has neither a marker nor text when %s', async (_case, count) => {
+    const turns = alternating(count);
+    turns[count - 1] = { ...turns[count - 1], bareUntilRound: 10 };
+    const messages = await collectVirtualizedTurns(makeWindowedDoc({ turns, setSize: count }), fast);
+    expect(messages.map((m) => m.content)).toEqual(alternating(count).map((t) => t.content));
+  });
+
+  // A one-row viewport recycles every older row away, so nothing beside the bare row vouches for it.
+  it('waits for a bare newest row that is the only row rendered', async () => {
+    const turns = alternating(4);
+    turns[3] = { ...turns[3], bareUntilRound: 25 };
+    const messages = await collectVirtualizedTurns(makeWindowedDoc({ turns, clientHeight: 100 }), fast);
+    expect(messages.map((m) => m.content)).toEqual(alternating(4).map((t) => t.content));
+  });
+
+  it.each([4, 2])('soon names a newest row that stays unreadable, in a conversation of %i', async (count) => {
+    const turns = alternating(count);
+    turns[count - 1] = { ...turns[count - 1], bareUntilRound: Number.POSITIVE_INFINITY };
+    const doc = makeWindowedDoc({ turns, setSize: count });
+    await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(/could not read/);
+    // The mount bound is 20 rounds; the 60s stream bound would be 400.
+    expect(roundsOf(doc)).toBeLessThan(40);
+  });
+
+  // Scrolling this many windows takes most of the step cap, which the mount wait must not spend.
+  it('still names an unreadable newest row at the end of a very long conversation', async () => {
+    const turns = alternating(200);
+    turns[199] = { ...turns[199], bareUntilRound: Number.POSITIVE_INFINITY };
+    const doc = makeWindowedDoc({ turns, clientHeight: 100, setSize: 200 });
+    await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(/could not read/);
+  });
+
+  // A file-only row has no turn node either, but its edit control already says who sent it.
+  it('does not wait on a newest message that holds only a file', async () => {
+    const turns = alternating(3);
+    turns[2] = { role: 'user', content: '', attachments: ['a.pdf'] };
+    const doc = makeWindowedDoc({ turns, clientHeight: 300 });
+    expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(3);
+    expect(roundsOf(doc)).toBeLessThan(10);
   });
 
   it('returns nothing, rather than a turn-index error, when the only turn seen has no index', async () => {
@@ -1148,6 +1206,44 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     });
   });
 
+  // The walk stores turns by row position and keeps the longer text, so a chat opened and left
+  // again mid-walk would overwrite this chat's messages (#196).
+  describe('another conversation opened and left again during the read', () => {
+    const rows = (question: string, answer: string, streaming = false): string =>
+      `<div data-index="0"><div data-testid="user-message"><p>${question}</p></div></div>
+       <div data-index="1"><div data-is-streaming="${streaming}">
+         <div class="standard-markdown"><p>${answer}</p></div></div></div>`;
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it.each([
+      ['the scrolling walk', 100, false],
+      ['the one-shot fallback', 0, true],
+    ])('fails loud on %s', async (_path, clientHeight, streaming) => {
+      vi.useFakeTimers();
+      const doc = new Window({ url: 'https://claude.ai/chat/a' }).document as unknown as Document;
+      doc.body.innerHTML = `<div data-autoscroll-container>${rows('a?', 'a!', streaming)}</div>`;
+      vi.stubGlobal('document', doc);
+      const container = doc.querySelector(selectors.scrollContainer)!;
+      Object.defineProperties(container, {
+        clientHeight: { value: clientHeight },
+        scrollHeight: { value: 100 },
+      });
+      const show = (path: string, html: string): void => {
+        doc.defaultView!.history.pushState({}, '', path);
+        container.innerHTML = html;
+      };
+      setTimeout(() => show('/chat/b', rows('a longer question from B', 'a longer answer from B', streaming)), 100);
+      setTimeout(() => show('/chat/a', rows('a?', 'a!')), 200);
+      const outcome = expect(extract()).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+      await vi.runAllTimersAsync();
+      await outcome;
+    });
+  });
+
   // The fallback reads once, so nothing after it can replace a fragment: an answer still being
   // written has to finish before the read, or fail the export.
   describe('one-shot fallback against a response still being written', () => {
@@ -1189,6 +1285,15 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       await outcome;
     });
 
+    // Nothing to wait for, so no round runs its own check before the read.
+    it('fails loud when another conversation opens as a finished page is read', async () => {
+      const doc = page('data-is-streaming="false"');
+      vi.stubGlobal('document', doc);
+      const reading = extract();
+      doc.defaultView!.history.pushState({}, '', '/chat/b');
+      await expect(reading).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+    });
+
     it('fails loud when the response never finishes', async () => {
       await expect(
         collectVirtualizedTurns(page('data-is-streaming="true"'), { stepDelayMs: 0, maxSteps: 20 }),
@@ -1224,6 +1329,89 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       ]);
       await vi.runAllTimersAsync();
       await read;
+    });
+
+    // The answer's row exists before anything inside it does (#197).
+    const bareAnswer = (): { doc: Document; article: Element } => {
+      const doc = page('data-is-streaming="false"');
+      const article = doc.querySelectorAll(selectors.messageArticle)[1];
+      article.innerHTML = '';
+      return { doc, article };
+    };
+
+    it('waits for a newest row that lacks even the article wrapper', async () => {
+      vi.useFakeTimers();
+      const { doc, article } = bareAnswer();
+      const row = article.parentElement!;
+      article.remove();
+      setTimeout(() => {
+        article.innerHTML =
+          '<div data-is-streaming="false"><div class="standard-markdown"><p>the answer</p></div></div>';
+        row.append(article);
+      }, 1200);
+      const read = expect(collectVirtualizedTurns(doc)).resolves.toHaveLength(2);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
+    it('gives the stream its full bound after the mount wait', async () => {
+      vi.useFakeTimers();
+      const { doc, article } = bareAnswer();
+      setTimeout(() => {
+        article.innerHTML = '<div data-is-streaming="true"><div class="standard-markdown"><p>part</p></div></div>';
+      }, 2700);
+      setTimeout(() => {
+        article.innerHTML =
+          '<div data-is-streaming="false"><div class="standard-markdown"><p>the answer</p></div></div>';
+      }, 61_000);
+      const read = expect(collectVirtualizedTurns(doc)).resolves.toHaveLength(2);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
+    it('waits while the newest row has neither a marker nor text', async () => {
+      vi.useFakeTimers();
+      const { doc, article } = bareAnswer();
+      setTimeout(() => {
+        article.innerHTML =
+          '<div data-is-streaming="false"><div class="standard-markdown"><p>the answer</p></div></div>';
+      }, 1200);
+      const reading = collectVirtualizedTurns(doc);
+      const read = expect(reading.then((ms) => ms.map((m) => m.content))).resolves.toEqual([
+        'a question',
+        'the answer',
+      ]);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
+    it.each([
+      ['outside the message list', true, 'body'],
+      ['outside the message list, without a scroll container', false, 'body'],
+      ['inside a message', true, selectors.userMessage],
+    ])('does not wait on an indexed element %s', async (_case, hasContainer, parent) => {
+      vi.useFakeTimers();
+      const doc = page('data-is-streaming="false"');
+      if (!hasContainer) doc.querySelector(selectors.scrollContainer)!.removeAttribute('data-autoscroll-container');
+      doc.querySelector(parent)!.insertAdjacentHTML('beforeend', '<nav><div data-index="30">Another chat</div></nav>');
+      const started = Date.now();
+      const reading = collectVirtualizedTurns(doc);
+      await vi.runAllTimersAsync();
+      expect(await reading).toHaveLength(2);
+      expect(Date.now()).toBe(started);
+    });
+
+    it.each([
+      ['at the normal pace', undefined, 3000],
+      ['after one round when the tab throttles timers', 30_000, 30_000],
+    ])('names a newest row that stays unreadable %s', async (_pace, stepDelayMs, limit) => {
+      vi.useFakeTimers();
+      const started = Date.now();
+      const reading = collectVirtualizedTurns(bareAnswer().doc, { stepDelayMs });
+      const failure = expect(reading).rejects.toThrow(ERR_TURNS_UNREADABLE);
+      await vi.runAllTimersAsync();
+      await failure;
+      expect(Date.now() - started).toBeLessThanOrEqual(limit);
     });
 
     it('exports finished turns at once when the page has no indexed rows', async () => {
