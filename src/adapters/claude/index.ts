@@ -1152,6 +1152,10 @@ function readRows<K>(root: ParentNode, keyOf: (row: Element) => K | null): RowRe
  * tile has no name contributes no turn node, so a check counting nodes cannot see it is missing. Unlike
  * `buildMessages`, this path has no walk to blame and keeps the one generic message.
  *
+ * Rows that never rendered are invisible to that check, so the positions read are also compared
+ * with the total the rows declare. With no declared total there is nothing to compare against,
+ * and the read stands, as in `buildMessages`.
+ *
  * This path is not fixtures-only: `collectVirtualizedTurns` falls back to it live whenever
  * there is no scroll container or it has zero height (a background tab).
  */
@@ -1176,17 +1180,34 @@ function readSnapshot(root: ParentNode): Message[] {
   ).length;
 
   const messages: Message[] = [];
-  for (const { role, content, hasTurn } of reads) {
+  const positions = new Set<number>();
+  // The smallest declaration, for the same reason as in `collectVirtualizedTurns`.
+  let declaredTotal: number | null = null;
+  for (const { key: row, role, content, hasTurn } of reads) {
     if (content) messages.push({ role, content });
     else dropped++;
     // An artifact card must have a corresponding assistant turn node.
     if (role === 'assistant' && !hasTurn) dropped++;
+    // Only rows that were read count, so an indexed element holding no turn (a sidebar entry, a
+    // menu item) can neither declare a total nor fill a missing position.
+    if (row) {
+      positions.add(rowIndex(row));
+      const total = declaredRowTotal(row);
+      if (total !== null && (declaredTotal === null || total < declaredTotal)) declaredTotal = total;
+    }
   }
 
-  if (messages.length > 0 && dropped > 0) {
+  if (messages.length > 0 && (dropped > 0 || missesDeclaredRow(positions, declaredTotal))) {
     throw new ExtractionError(ERR_TURNS_UNREADABLE);
   }
   return messages;
+}
+
+/** Whether any position `0…total-1` is absent. A null `total` means no row declared one. */
+function missesDeclaredRow(positions: Set<number>, total: number | null): boolean {
+  if (total === null) return false;
+  for (let i = 0; i < total; i++) if (!positions.has(i)) return true;
+  return false;
 }
 
 /** A turn accumulated during the walk, keyed by its row's `data-index`. */
