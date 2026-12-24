@@ -164,11 +164,6 @@ function makeWindowedDoc({
   const container = {
     clientHeight,
     scrollHeight,
-    // Every row sits inside the scroll container, as it does live.
-    querySelectorAll: (sel: string): unknown[] =>
-      sel === selectors.turnRow
-        ? turns.flatMap((t, i) => (intersects(i) && !t.unindexed ? [makeRow(t, i)] : []))
-        : [],
     get scrollTop(): number {
       return top;
     },
@@ -241,8 +236,11 @@ function makeWindowedDoc({
             };
       }
       if (sel === '[data-testid="action-bar-edit"]') return hasTiles(t) && !t.noEditBar ? {} : null;
+      const holdsTurn = !awaitingText(t) && !(hasTiles(t) && !t.content);
+      if (sel === `${selectors.messageArticle}, ${selectors.turn}`) {
+        return holdsTurn || declaredTotal() !== null ? {} : null;
+      }
       if (sel === `${selectors.turn}, ${selectors.userActionBar}`) {
-        const holdsTurn = !awaitingText(t) && !(hasTiles(t) && !t.content);
         return holdsTurn || (hasTiles(t) && !t.noEditBar) ? {} : null;
       }
       if (sel === selectors.assistantMarkdown) return t.role === 'assistant' && !awaitingText(t) ? {} : null;
@@ -1277,6 +1275,15 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       await outcome;
     });
 
+    // Nothing to wait for, so no round runs its own check before the read.
+    it('fails loud when another conversation opens as a finished page is read', async () => {
+      const doc = page('data-is-streaming="false"');
+      vi.stubGlobal('document', doc);
+      const reading = extract();
+      doc.defaultView!.history.pushState({}, '', '/chat/b');
+      await expect(reading).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+    });
+
     it('fails loud when the response never finishes', async () => {
       await expect(
         collectVirtualizedTurns(page('data-is-streaming="true"'), { stepDelayMs: 0, maxSteps: 20 }),
@@ -1322,6 +1329,36 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       return { doc, article };
     };
 
+    it('waits for a newest row that lacks even the article wrapper', async () => {
+      vi.useFakeTimers();
+      const { doc, article } = bareAnswer();
+      const row = article.parentElement!;
+      article.remove();
+      setTimeout(() => {
+        article.innerHTML =
+          '<div data-is-streaming="false"><div class="standard-markdown"><p>the answer</p></div></div>';
+        row.append(article);
+      }, 1200);
+      const read = expect(collectVirtualizedTurns(doc)).resolves.toHaveLength(2);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
+    it('gives the stream its full bound after the mount wait', async () => {
+      vi.useFakeTimers();
+      const { doc, article } = bareAnswer();
+      setTimeout(() => {
+        article.innerHTML = '<div data-is-streaming="true"><div class="standard-markdown"><p>part</p></div></div>';
+      }, 2700);
+      setTimeout(() => {
+        article.innerHTML =
+          '<div data-is-streaming="false"><div class="standard-markdown"><p>the answer</p></div></div>';
+      }, 61_000);
+      const read = expect(collectVirtualizedTurns(doc)).resolves.toHaveLength(2);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
     it('waits while the newest row has neither a marker nor text', async () => {
       vi.useFakeTimers();
       const { doc, article } = bareAnswer();
@@ -1338,9 +1375,13 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       await read;
     });
 
-    it('does not wait on an indexed element outside the message list', async () => {
+    it.each([
+      ['with a scroll container', true],
+      ['without one', false],
+    ])('does not wait on an indexed element outside the message list, %s', async (_case, hasContainer) => {
       vi.useFakeTimers();
       const doc = page('data-is-streaming="false"');
+      if (!hasContainer) doc.querySelector(selectors.scrollContainer)!.removeAttribute('data-autoscroll-container');
       doc.body.insertAdjacentHTML('beforeend', '<nav><div data-index="30">Another chat</div></nav>');
       const started = Date.now();
       const reading = collectVirtualizedTurns(doc);

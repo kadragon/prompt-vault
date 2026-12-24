@@ -1029,10 +1029,17 @@ export async function extract(root: ParentNode = document, options: WalkOptions 
   // at once and off-screen turns are removed, so a single `querySelectorAll` sees a
   // fraction of the conversation. Collect by walking the viewport. Fixture roots are
   // fully materialized, so they use the one-shot read.
+  const startPath = pagePath(root);
   const messages =
     root === (globalThis as { document?: Document }).document
       ? await collectVirtualizedTurns(root as Document, options)
       : readSnapshot(root);
+
+  // The live read checks this on every round. This last check covers the title and URL below, and a
+  // one-shot read that had nothing to wait for.
+  if (pagePath(root) !== startPath) {
+    throw new ExtractionError(ERR_CLAUDE_CONVERSATION_CHANGED);
+  }
 
   if (messages.length === 0) {
     throw new ExtractionError(ERR_CLAUDE_NO_MESSAGES);
@@ -1480,10 +1487,14 @@ function rowMountWatch(doc: Document): () => boolean {
   return () => {
     // `data-index` is a generic virtualizer attribute, so an indexed element elsewhere on the page
     // must not pass for the newest message. The `messageArticle` test `readSnapshot` uses cannot
-    // decide it here: a row that is still mounting can lack that wrapper too.
-    const list = doc.querySelector(selectors.scrollContainer) ?? doc;
-    const newest = Array.from(list.querySelectorAll(selectors.turnRow))
-      .filter((row) => Number.isInteger(rowIndex(row)))
+    // decide it alone: a row that is still mounting can lack that wrapper, so it counts when it
+    // stands beside a row that is known to be a message.
+    const rows = Array.from(doc.querySelectorAll(selectors.turnRow));
+    const isMessageRow = (row: Element): boolean =>
+      row.querySelector(`${selectors.messageArticle}, ${selectors.turn}`) !== null;
+    const lists = new Set(rows.filter(isMessageRow).map((row) => row.parentElement));
+    const newest = rows
+      .filter((row) => lists.has(row.parentElement) && Number.isInteger(rowIndex(row)))
       .reduce<Element | null>((last, row) => (last && rowIndex(last) > rowIndex(row) ? last : row), null);
     if (!newest || newest.querySelector(`${selectors.turn}, ${selectors.userActionBar}`)) {
       rounds = 0;
@@ -1518,7 +1529,7 @@ async function waitForStreamToSettle(
   requireSameConversation: () => void,
 ): Promise<void> {
   const { stepDelayMs = SCROLL_STEP_DELAY_MS, maxSteps = STREAM_SETTLE_MAX_STEPS } = options;
-  const deadline = Date.now() + STREAM_SETTLE_TIMEOUT_MS;
+  let deadline: number | undefined;
   const watchStreamMarker = streamMarkerWatchdog(doc);
   const isNewestRowMounting = rowMountWatch(doc);
   for (let step = 0; ; ) {
@@ -1526,6 +1537,7 @@ async function waitForStreamToSettle(
     if (!isNewestRowMounting()) {
       if (!isAnswerUnfinished(doc)) return;
       watchStreamMarker();
+      deadline ??= Date.now() + STREAM_SETTLE_TIMEOUT_MS;
       if (step++ >= maxSteps || Date.now() >= deadline) {
         throw new ExtractionError(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
       }
