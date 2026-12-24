@@ -9,6 +9,7 @@ import {
   ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT,
   ERR_CLAUDE_TURN_INDEX_MISSING,
   ERR_TURNS_UNREADABLE,
+  errClaudeUnreadableRowsMessage,
 } from '../../../src/strings';
 
 // Model Claude's *recycling* virtualization, the shape live measurement found on
@@ -581,6 +582,85 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     turns[199] = { ...turns[199], bareUntilRound: Number.POSITIVE_INFINITY };
     const doc = makeWindowedDoc({ turns, clientHeight: 100, setSize: 200 });
     await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(/could not read/);
+  });
+
+  // With no declared total, only the row itself says a message is missing: the file would end at the
+  // user's question (#199).
+  describe('a newest row that stays empty when no row declares a total', () => {
+    const row = (index: number, body: string): string => `<div data-index="${index}">${body}</div>`;
+    const question = row(0, '<div data-testid="user-message"><p>a question</p></div>');
+    const answer = row(
+      1,
+      '<div data-is-streaming="false"><div class="standard-markdown"><p>an answer</p></div></div>',
+    );
+    const page = (list: string, clientHeight: number, inContainer = '', outside = ''): Document => {
+      const doc = new Window({ url: 'https://claude.ai/chat/a' }).document as unknown as Document;
+      doc.body.innerHTML = `<div data-autoscroll-container><div>${list}</div>${inContainer}</div>${outside}`;
+      Object.defineProperties(doc.querySelector(selectors.scrollContainer)!, {
+        clientHeight: { value: clientHeight },
+        scrollHeight: { value: 100 },
+      });
+      return doc;
+    };
+    const paths: [string, number][] = [
+      ['the scrolling walk', 100],
+      ['the one-shot read', 0],
+    ];
+
+    it.each(paths)('fails loud on %s', async (_path, clientHeight) => {
+      await expect(collectVirtualizedTurns(page(question + row(1, ''), clientHeight), fast)).rejects.toThrow(
+        clientHeight ? errClaudeUnreadableRowsMessage([1]) : ERR_TURNS_UNREADABLE,
+      );
+    });
+
+    // Older rows are recycled away, so only earlier rounds show which list the bare row belongs to.
+    it('fails loud on the walk when it is the only row rendered', async () => {
+      const turns = alternating(4);
+      turns[3] = { ...turns[3], bareUntilRound: Number.POSITIVE_INFINITY };
+      await expect(collectVirtualizedTurns(makeWindowedDoc({ turns, clientHeight: 100 }), fast)).rejects.toThrow(
+        errClaudeUnreadableRowsMessage([3]),
+      );
+    });
+
+    const stray = '<nav><div data-index="7">Another chat</div></nav>';
+    it.each(
+      paths.flatMap(([path, clientHeight]) => [
+        [path, 'outside the scroll container', page(question + answer, clientHeight, '', stray)] as const,
+        [path, 'beside the message list', page(question + answer, clientHeight, stray)] as const,
+        [
+          path,
+          'inside a message',
+          page(question + answer.replace('an answer', 'an answer<span data-index="7"></span>'), clientHeight),
+        ] as const,
+      ]),
+    )('exports on %s with an indexed element %s', async (_path, _where, doc) => {
+      expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
+    });
+
+    // Without a declared total these rows are told apart only by where they stand.
+    const wrap = (html: string): string => `<div data-index="7"><div>${html}</div></div>`;
+    const foreign = (body: string): string =>
+      `<nav><div data-index="8"><div role="article" aria-setsize="-1">${body}</div></div><div data-index="9"></div></nav>`;
+    it.each([
+      ['the scrolling walk', 'a list elsewhere has an article of unknown size', 100, question + answer, foreign('')],
+      ['the scrolling walk', 'the whole list stands in an indexed element', 100, wrap(question + answer), ''],
+      ['the one-shot read', 'the whole list stands in an indexed element', 0, wrap(question + answer), ''],
+      ['the one-shot read', 'an answer stands in a nested row', 0, question + row(1, answer.replace('"1"', '"9"') + row(8, '')), ''],
+      ['the scrolling walk', 'a list child has a negative index', 100, question + answer + row(-1, ''), ''],
+      ['the one-shot read', 'a list child has a negative index', 0, question + answer + row(-1, ''), ''],
+    ])('exports on %s when %s', async (_path, _shape, clientHeight, list, outside) => {
+      expect(await collectVirtualizedTurns(page(list, clientHeight, '', outside), fast)).toHaveLength(2);
+    });
+
+    it.each(paths)('fails loud on %s when the list itself stands in an indexed element', async (_path, clientHeight) => {
+      const doc = page(wrap(question + row(1, '')), clientHeight);
+      await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(ExtractionError);
+    });
+
+    // A second element for a position that was read is not a missing message.
+    it.each(paths)('exports on %s when an empty row repeats a position that was read', async (_path, clientHeight) => {
+      expect(await collectVirtualizedTurns(page(question + answer + row(0, ''), clientHeight), fast)).toHaveLength(2);
+    });
   });
 
   // The scrolling alone takes 400 rounds each way here, so a bound shared with it left almost nothing
