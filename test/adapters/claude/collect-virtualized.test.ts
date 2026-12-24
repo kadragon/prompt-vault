@@ -692,6 +692,59 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     });
   });
 
+  // The smallest total still names the rows that were there at the start, so rows that arrive during
+  // the walk lie past it (#203).
+  describe('a question sent during the walk when every row declares a total', () => {
+    afterEach(() => vi.useRealTimers());
+
+    const row = (index: number, total: number, body: string): string =>
+      `<div data-index="${index}"><div role="article" aria-setsize="${total}">${body}</div></div>`;
+    const message = (index: number): string =>
+      index % 2 === 0
+        ? `<div data-testid="user-message"><p>content ${index}</p></div>`
+        : `<div data-is-streaming="false"><div class="standard-markdown"><p>content ${index}</p></div></div>`;
+    const list = (count: number, total: number): string =>
+      Array.from({ length: count }, (_, i) => row(i, total, message(i))).join('');
+
+    /** Exports a chat of four messages whose list turns into `later` during the first rounds. */
+    const readWhile = async (later: string, outside = ''): Promise<string[]> => {
+      vi.useFakeTimers();
+      const doc = new Window({ url: 'https://claude.ai/chat/a' }).document as unknown as Document;
+      doc.body.innerHTML = `<div data-autoscroll-container><div>${list(4, 4)}</div></div>${outside}`;
+      const container = doc.querySelector(selectors.scrollContainer)!;
+      Object.defineProperties(container, { clientHeight: { value: 100 }, scrollHeight: { value: 100 } });
+      setTimeout(() => (container.firstElementChild!.innerHTML = later), 100);
+      const reading = collectVirtualizedTurns(doc).then(
+        (messages) => messages.map((m) => m.content),
+        (error: Error) => [`error: ${error.message}`],
+      );
+      await vi.runAllTimersAsync();
+      return reading;
+    };
+
+    it('fails loud when its answer stays empty', async () => {
+      expect(await readWhile(list(5, 6) + row(5, 6, ''))).toEqual([`error: ${errClaudeUnreadableRowsMessage([5])}`]);
+    });
+
+    // Where the rows stand on the live page is not recorded, so a row's own total has to be enough.
+    it.each([
+      ['each row has a wrapper of its own', (rows: string) => rows.replace(/<div data-index/g, '</section><section>$&')],
+      ['the rows stand in another indexed element', (rows: string) => `<div data-index="7"><div>${rows}</div></div>`],
+    ])('fails loud when its answer stays empty and %s', async (_case, layout) => {
+      expect(await readWhile(layout(list(5, 6) + row(5, 6, '')))).toEqual([
+        `error: ${errClaudeUnreadableRowsMessage([5])}`,
+      ]);
+    });
+
+    it.each([
+      ['its answer finishes', list(6, 6), '', 6],
+      ['an indexed element outside the message list is empty', list(6, 6), '<nav><div data-index="5"></div></nav>', 6],
+      ['the list holds an empty element past every declared total', list(4, 4) + '<div data-index="4"></div>', '', 4],
+    ])('exports when %s', async (_case, later, outside, count) => {
+      expect(await readWhile(later, outside)).toEqual(Array.from({ length: count }, (_, i) => `content ${i}`));
+    });
+  });
+
   // The scrolling alone takes 400 rounds each way here, so a bound shared with it left almost nothing
   // for the wait at the bottom (#200).
   describe('a running answer at the end of a very long conversation', () => {

@@ -1300,6 +1300,9 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
   // measurement found rows go from absent straight to the full count, never through a
   // partial one (docs/live-dom-verification.md).
   let declaredTotal: number | null = null;
+  // The largest, only to tell a message that arrived during the walk from an indexed element that
+  // no total counts. It never decides how many messages the export must hold.
+  let largestTotal: number | null = null;
   // Kept across rounds: a small viewport can end with only the newest row rendered, and nothing
   // beside it to show that it is a message.
   const lists = new Set<Element | null>();
@@ -1312,6 +1315,7 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
       if (Number.isInteger(index)) seenRowIndices.add(index);
       const total = declaredRowTotal(row);
       if (total !== null && (declaredTotal === null || total < declaredTotal)) declaredTotal = total;
+      if (total !== null && (largestTotal === null || total > largestTotal)) largestTotal = total;
     }
 
     // Each round reads whole rows FIRST, joining several turn nodes inside one row, and dedupes
@@ -1400,10 +1404,12 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
     }
 
     const messages = buildMessages(turns, seenRowIndices, sawUnindexedTurn, declaredTotal);
-    // With no declared total, a last row that rendered but was never read leaves no gap to find.
+    // A last row that rendered but was never read leaves no gap to find when no row declares a
+    // total, or when it arrived during the walk and so lies past the smallest one.
     // Judged on what is rendered now, so a row that came and went cannot fail the export.
-    if (declaredTotal === null && messages.length > 0) {
-      const unread = unreadPositions(doc, lists, (index) => turns.has(index));
+    if (messages.length > 0) {
+      const end = largestTotal ?? Number.POSITIVE_INFINITY;
+      const unread = unreadPositions(doc, lists, (index) => turns.has(index) || index >= end);
       if (unread.length > 0) throw unreadableRowsError(unread);
     }
     return messages;
@@ -1559,18 +1565,24 @@ function messageLists(root: ParentNode): Set<Element | null> {
 }
 
 /**
- * The positions of rendered rows that belong to the message list but were not read, for a page that
- * declares no total. `data-index` alone does not make a message, so a row counts only when it stands
- * in one of `lists`, holds no turn node, and is not inside another indexed element. Anything less
- * certain is left out, so that a page that exports today never starts to fail over it.
+ * The positions of rendered rows that belong to the message list but were not read, for rows that the
+ * smallest declared total does not cover. `data-index` alone does not make a message, so a row without
+ * a turn node counts only when it declares a total that covers it, or when it stands in one of `lists`
+ * and not inside another indexed element. Anything less certain is left out, so that a page that
+ * exports today never starts to fail over it.
+ *
+ * Accepted: an unread last row is still missed when no row declares a total and each row has a wrapper
+ * of its own, every readable row holds only a file, or the rows stand inside another indexed element.
+ * Every live row measured declares a total (docs/live-dom-verification.md → Claude → 2026-07-25), so
+ * no known page has these layouts.
  */
 function unreadPositions(root: ParentNode, lists: Set<Element | null>, isRead: (index: number) => boolean): number[] {
   return containedRows(root)
     .filter(
       (row) =>
-        lists.has(row.parentElement) &&
-        !row.parentElement?.closest(selectors.turnRow) &&
-        !row.querySelector(selectors.turn),
+        !row.querySelector(selectors.turn) &&
+        (rowIndex(row) < (declaredRowTotal(row) ?? 0) ||
+          (lists.has(row.parentElement) && !row.parentElement?.closest(selectors.turnRow))),
     )
     .map(rowIndex)
     .filter((index) => index >= 0 && !isRead(index));
@@ -1718,7 +1730,7 @@ function declaredRowTotal(row: Element): number | null {
  * range that passes both tests and exports as a plausible partial — the silent truncation
  * AGENTS.md #4 exists to prevent. Claude declares the conversation's row count on every row,
  * so a shortfall against it is proof. Null when no row declared one, in which case this check
- * is skipped, and the caller looks for a rendered row that was never read instead.
+ * is skipped. The caller also looks for a rendered row that was never read.
  */
 function buildMessages(
   turns: Map<number, CollectedTurn>,
