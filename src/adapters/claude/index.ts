@@ -76,6 +76,10 @@ const WALK_ABSOLUTE_MAX_STEPS = 2000;
 // measured stream marker is the completion signal, so the bottom dwell needs a bound larger
 // than the geometry-derived scroll-step count while still refusing an unending stream.
 const STREAM_SETTLE_MAX_STEPS = 400;
+// The same bound as elapsed time, for the one-shot fallback. Its usual cause is a hidden tab,
+// where browsers stretch timers to as long as a minute, so a count of rounds alone could hold
+// the export for hours.
+const STREAM_SETTLE_TIMEOUT_MS = STREAM_SETTLE_MAX_STEPS * SCROLL_STEP_DELAY_MS;
 // Consecutive bottom-parked rounds with NO `streamMarker` anywhere in the message list before
 // the walk gives up on the marker. `STREAM_SETTLE_MAX_STEPS` bounds a marker that is present but
 // never settles; this bounds a marker that Claude renamed away entirely, which the settle bound
@@ -1157,7 +1161,8 @@ function readRows<K>(root: ParentNode, keyOf: (row: Element) => K | null): RowRe
  * and the read stands, as in `buildMessages`.
  *
  * This path is not fixtures-only: `collectVirtualizedTurns` falls back to it live whenever
- * there is no scroll container or it has zero height (a background tab).
+ * there is no scroll container or it has zero height (a background tab). It reads whatever is
+ * rendered right now, so that caller first waits for a streaming answer to finish.
  */
 function readSnapshot(root: ParentNode): Message[] {
   const reads = readRows(root, (row) => row);
@@ -1243,10 +1248,14 @@ interface CollectedTurn {
  *
  * Falls back to a one-shot snapshot when there is no scroll container, or when it has zero
  * height (a hidden/background tab never scrolls, so the walk would crawl to the step cap).
+ * The snapshot waits for the newest answer to finish first, under the walk's own stream rules.
  */
 export async function collectVirtualizedTurns(doc: Document, options: WalkOptions = {}): Promise<Message[]> {
   const container = doc.querySelector<HTMLElement>(selectors.scrollContainer);
-  if (!container || container.clientHeight === 0) return readSnapshot(doc);
+  if (!container || container.clientHeight === 0) {
+    await waitForStreamToSettle(doc, options);
+    return readSnapshot(doc);
+  }
 
   const { stepDelayMs = SCROLL_STEP_DELAY_MS } = options;
   const stepPx = Math.max(1, Math.floor(container.clientHeight * WALK_STEP_FRACTION));
@@ -1413,7 +1422,8 @@ async function walk(
 
 /**
  * A per-walk counter that fails the export once `selectors.streamMarker` has been absent from
- * EVERY rendered row for `STREAM_MARKER_ABSENT_MAX_ROUNDS` consecutive bottom-parked rounds.
+ * EVERY rendered row for `STREAM_MARKER_ABSENT_MAX_ROUNDS` consecutive bottom-parked rounds (or
+ * rounds of the one-shot fallback's wait, which has no scroll position).
  *
  * `streamState` treats a missing marker as `'pending'` — deliberately, since a row renders
  * before its wrapper mounts — so a renamed attribute never settles and the walk runs to
@@ -1434,6 +1444,34 @@ function streamMarkerWatchdog(doc: Document): () => void {
     if (++absentRounds < STREAM_MARKER_ABSENT_MAX_ROUNDS) return;
     throw new ExtractionError(ERR_CLAUDE_COMPLETION_MARKER_MISSING);
   };
+}
+
+/**
+ * Hold the one-shot fallback until the newest answer has finished, or fail loud: a single read
+ * would otherwise save the partial text with no error (AGENTS.md #4).
+ */
+async function waitForStreamToSettle(doc: Document, options: WalkOptions): Promise<void> {
+  const { stepDelayMs = SCROLL_STEP_DELAY_MS, maxSteps = STREAM_SETTLE_MAX_STEPS } = options;
+  const deadline = Date.now() + STREAM_SETTLE_TIMEOUT_MS;
+  const watchStreamMarker = streamMarkerWatchdog(doc);
+  for (let step = 0; isAnswerUnfinished(doc); step++) {
+    watchStreamMarker();
+    if (step >= maxSteps || Date.now() >= deadline) {
+      throw new ExtractionError(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+    }
+    await delay(stepDelayMs);
+  }
+}
+
+/**
+ * Whether a one-shot read now could catch an answer mid-write. Any `true` marker says so, even
+ * before its row holds text. Otherwise the rows decide, by the walk's rule; a page without rows
+ * has none to judge, and `streamState` would call it pending forever.
+ */
+function isAnswerUnfinished(doc: Document): boolean {
+  const markers = Array.from(doc.querySelectorAll(selectors.streamMarker));
+  if (markers.some((marker) => marker.getAttribute(selectors.streamStateAttr) === 'true')) return true;
+  return doc.querySelectorAll(selectors.turnRow).length > 0 && streamState(doc) !== 'settled';
 }
 
 type StreamState = 'settled' | 'streaming' | 'pending' | 'invalid';
