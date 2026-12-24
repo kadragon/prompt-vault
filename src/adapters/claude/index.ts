@@ -74,8 +74,8 @@ const END_SETTLE_ROUNDS = 2;
 // bound is derived from the live scroll height each iteration).
 const WALK_ABSOLUTE_MAX_STEPS = 2000;
 // A live response can remain at the bottom while it streams for tens of seconds. The
-// measured stream marker is the completion signal, so the bottom dwell needs a bound larger
-// than the geometry-derived scroll-step count while still refusing an unending stream.
+// measured stream marker is the completion signal, so the bottom dwell has a bound of its own,
+// apart from the scroll-step count, while still refusing an unending stream.
 const STREAM_SETTLE_MAX_STEPS = 400;
 // The same bound as elapsed time, for the one-shot fallback. Its usual cause is a hidden tab,
 // where browsers stretch timers to as long as a minute, so a count of rounds alone could hold
@@ -1020,7 +1020,7 @@ async function walkConversationList(
 export interface WalkOptions {
   /** Milliseconds to wait after each scroll step before re-reading the DOM. */
   stepDelayMs?: number;
-  /** Absolute step cap per pass; exceeding it before reaching the end fails loud. */
+  /** Bound on the scroll steps of a pass, and on its wait at the bottom; exceeding either fails loud. */
   maxSteps?: number;
 }
 
@@ -1400,10 +1400,15 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
 /**
  * Step a scroll container toward one end, running `record` on every round (including
  * before the first step and after the last). Resolves true once the end has held for
- * `END_SETTLE_ROUNDS` consecutive rounds, false if the step cap was hit first — the
- * caller decides whether that is fatal. The cap is recomputed from the live scroll height
+ * `END_SETTLE_ROUNDS` consecutive rounds, false if a bound was hit first — the
+ * caller decides whether that is fatal. The scroll cap is recomputed from the live scroll height
  * each round so a list that grows as it hydrates is not cut short, while a stuck loop
  * still terminates.
+ *
+ * With `requiresStreamCompletion`, rounds near the bottom are waiting, not scrolling, and have
+ * their own bound: on a long list the scrolling alone would use up a shared one. "Near" is one
+ * step, not exactly at the bottom, because an answer being written can grow on every round and
+ * so keep the walk just short of the end.
  *
  * Deliberately NOT ended early on the declared row total, even though `collectVirtualizedTurns`
  * now reads one — "every position is filled" is not "every turn is finished". The bottom pass
@@ -1422,14 +1427,16 @@ async function walk(
     stepPx: number;
     requiresStreamCompletion?: boolean;
     /**
-     * Wait a round in place, without spending a step: on a long list the scrolling alone nearly
-     * fills the cap. It must end by itself, as `rowMountWatch` does.
+     * Wait a round in place, without spending either bound. It must end by itself, as
+     * `rowMountWatch` does.
      */
     holdAt?: (c: HTMLElement) => boolean;
   },
 ): Promise<boolean> {
   let atEndHits = 0;
-  for (let step = 0; ; step++) {
+  let scrollSteps = 0;
+  let waitRounds = 0;
+  for (;;) {
     record();
     while (motion.holdAt?.(container)) {
       atEndHits = 0;
@@ -1441,9 +1448,16 @@ async function walk(
     } else {
       atEndHits = 0;
     }
-    const geometryCap = Math.ceil(container.scrollHeight / motion.stepPx) + END_SETTLE_ROUNDS + 5;
-    const cap = maxSteps ?? Math.max(geometryCap, motion.requiresStreamCompletion ? STREAM_SETTLE_MAX_STEPS : geometryCap);
-    if (step >= cap || step >= WALK_ABSOLUTE_MAX_STEPS) return false;
+    const belowViewport = container.scrollHeight - container.clientHeight - container.scrollTop;
+    if (motion.requiresStreamCompletion && belowViewport <= motion.stepPx) {
+      if (waitRounds++ >= (maxSteps ?? STREAM_SETTLE_MAX_STEPS)) return false;
+    } else {
+      const geometryCap = Math.ceil(container.scrollHeight / motion.stepPx) + END_SETTLE_ROUNDS + 5;
+      // The floor leaves a short list room to scroll again when growth moves its end away.
+      const cap = maxSteps ?? (motion.requiresStreamCompletion ? Math.max(geometryCap, STREAM_SETTLE_MAX_STEPS) : geometryCap);
+      if (scrollSteps >= cap || scrollSteps >= WALK_ABSOLUTE_MAX_STEPS) return false;
+      scrollSteps++;
+    }
     motion.step(container);
     await delay(stepDelayMs);
   }

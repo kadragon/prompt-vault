@@ -172,7 +172,7 @@ function makeWindowedDoc({
     set scrollTop(v: number) {
       // A stuck container ignores scroll writes (never advances toward either end).
       // Clamped like a real scroll port: a walk waiting at the bottom must not scroll past the rows.
-      if (!stuckScroll) top = Math.max(0, Math.min(v, scrollHeight - clientHeight));
+      if (!stuckScroll) top = Math.max(0, Math.min(v, container.scrollHeight - clientHeight));
     },
   };
 
@@ -581,6 +581,58 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     turns[199] = { ...turns[199], bareUntilRound: Number.POSITIVE_INFINITY };
     const doc = makeWindowedDoc({ turns, clientHeight: 100, setSize: 200 });
     await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(/could not read/);
+  });
+
+  // The scrolling alone takes 400 rounds each way here, so a bound shared with it left almost nothing
+  // for the wait at the bottom (#200).
+  describe('a running answer at the end of a very long conversation', () => {
+    afterEach(() => vi.useRealTimers());
+
+    /** Runs the walk on fake time; `onBottom` fires once, when the downward pass arrives. */
+    const longChat = (onBottom: (last: Turn, container: { scrollHeight: number }) => void) => {
+      vi.useFakeTimers();
+      const turns = alternating(500);
+      const last = (turns[499] = { ...turns[499], streamNeverSettles: true });
+      const doc = makeWindowedDoc({ turns, clientHeight: 250 });
+      const container = doc.querySelector(selectors.scrollContainer) as HTMLElement;
+      expect(container.scrollHeight / (container.clientHeight / 2)).toBe(400);
+      let sawTop = false;
+      const watch = setInterval(() => {
+        if (container.scrollTop === 0) sawTop = true;
+        if (!sawTop || container.scrollTop + container.clientHeight < container.scrollHeight) return;
+        clearInterval(watch);
+        onBottom(last, container);
+      }, 50);
+      return collectVirtualizedTurns(doc);
+    };
+
+    it.each([
+      ['keeps its height', 0],
+      ['grows on every round', 2],
+    ])('waits for an answer that finishes 10 s after the bottom and %s', async (_case, growth) => {
+      const reading = longChat((last, container) => {
+        const grow = setInterval(() => (container.scrollHeight += growth), 150);
+        setTimeout(() => {
+          clearInterval(grow);
+          last.streamNeverSettles = false;
+        }, 10_000);
+      });
+      const read = expect(reading).resolves.toHaveLength(500);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
+    it('still fails about 60 s after the bottom when the answer never finishes', async () => {
+      let arrived = 0;
+      let failed = 0;
+      const reading = longChat(() => (arrived = Date.now()));
+      reading.catch(() => (failed = Date.now()));
+      const failure = expect(reading).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+      await vi.runAllTimersAsync();
+      await failure;
+      expect(arrived).toBeGreaterThan(0);
+      expect(Math.abs(failed - arrived - 60_000)).toBeLessThan(1000);
+    });
   });
 
   // A file-only row has no turn node either, but its edit control already says who sent it.
