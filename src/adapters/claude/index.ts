@@ -1551,7 +1551,9 @@ function containedRows(root: ParentNode): Element[] {
  * Only the innermost row around a turn counts, so an indexed element around the whole list does not.
  */
 function messageLists(root: ParentNode): Set<Element | null> {
-  const rows = containedRows(root).filter((row) => row.querySelector(selectors.turn)?.textContent?.trim());
+  const rows = containedRows(root).filter((row) =>
+    Array.from(row.querySelectorAll(selectors.turn)).some((turn) => turn.textContent?.trim()),
+  );
   const outer = new Set(rows.map((row) => row.parentElement?.closest(selectors.turnRow)));
   return new Set(rows.filter((row) => !outer.has(row)).map((row) => row.parentElement));
 }

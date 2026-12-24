@@ -240,7 +240,7 @@ function makeWindowedDoc({
       }
       if (sel === '[data-testid="action-bar-edit"]') return hasTiles(t) && !t.noEditBar ? {} : null;
       const holdsTurn = !awaitingText(t) && !(hasTiles(t) && !t.content);
-      if (sel === selectors.turn) return holdsTurn ? { textContent: t.content } : null;
+      if (sel === selectors.turn) return holdsTurn ? {} : null;
       if (sel === `${selectors.messageArticle}, ${selectors.turn}`) {
         return holdsTurn || declaredTotal() !== null ? {} : null;
       }
@@ -261,6 +261,7 @@ function makeWindowedDoc({
     // Both tile shapes come back from ONE query, in the order they were declared — so an
     // adapter that grouped by shape instead of preserving document order is visible here.
     querySelectorAll: (sel: string): unknown[] => {
+      if (sel === selectors.turn) return awaitingText(t) || !t.content ? [] : [{ textContent: t.content }];
       if (sel === ATTACHMENT_TILES) {
         return tilesOf(t).map((tile) => ({
           matches: (s: string): boolean => s === 'button > img[alt]' && tile.shape === 'tile',
@@ -646,6 +647,14 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       expect(await collectVirtualizedTurns(beside, fast)).toHaveLength(2);
     });
 
+    it.each(paths)('fails loud on %s when the known message starts with an empty block', async (_path, clientHeight) => {
+      const blocks = '<div class="standard-markdown"></div><div class="standard-markdown"><p>text</p></div>';
+      const doc = page(row(0, `<div data-is-streaming="false">${blocks}</div>`) + row(1, ''), clientHeight);
+      await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(
+        clientHeight ? errClaudeUnreadableRowsMessage([1]) : ERR_TURNS_UNREADABLE,
+      );
+    });
+
     // Without a declared total these rows are told apart only by where they stand.
     const wrap = (html: string): string => `<div data-index="7"><div>${html}</div></div>`;
     const foreign = (body: string): string =>
@@ -749,6 +758,7 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     // newest row forever; expose one so it can finish.
     const settledRow = {
       getAttribute: (): string | null => null,
+      querySelectorAll: (): unknown[] => [],
       querySelector: (sel: string): unknown => {
         if (sel === selectors.assistantMarkdown) return {};
         if (sel === selectors.streamMarker) {
