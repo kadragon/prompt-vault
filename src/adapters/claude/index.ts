@@ -1546,13 +1546,13 @@ function containedRows(root: ParentNode): Element[] {
 }
 
 /**
- * The parents of the rendered rows that hold a turn node with text. Nothing weaker is evidence of the
+ * The parents of the rendered rows that hold a turn node with text that `readRows` keeps. Nothing weaker is evidence of the
  * message list: another list may use the article role, and an edit control may stand in an element of its own.
  * Only the innermost row around a turn counts, so an indexed element around the whole list does not.
  */
 function messageLists(root: ParentNode): Set<Element | null> {
   const rows = containedRows(root).filter((row) =>
-    Array.from(row.querySelectorAll(selectors.turn)).some((turn) => turn.textContent?.trim()),
+    dropThinkingBlocks(Array.from(row.querySelectorAll(selectors.turn))).some((turn) => turn.textContent?.trim()),
   );
   const outer = new Set(rows.map((row) => row.parentElement?.closest(selectors.turnRow)));
   return new Set(rows.filter((row) => !outer.has(row)).map((row) => row.parentElement));

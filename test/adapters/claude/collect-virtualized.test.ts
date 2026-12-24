@@ -261,7 +261,7 @@ function makeWindowedDoc({
     // Both tile shapes come back from ONE query, in the order they were declared — so an
     // adapter that grouped by shape instead of preserving document order is visible here.
     querySelectorAll: (sel: string): unknown[] => {
-      if (sel === selectors.turn) return awaitingText(t) || !t.content ? [] : [{ textContent: t.content }];
+      if (sel === selectors.turn) return awaitingText(t) || !t.content ? [] : [{ textContent: t.content, closest: () => null }];
       if (sel === ATTACHMENT_TILES) {
         return tilesOf(t).map((tile) => ({
           matches: (s: string): boolean => s === 'button > img[alt]' && tile.shape === 'tile',
@@ -677,9 +677,13 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
     });
 
-    it('exports on the walk when another list holds an empty preview', async () => {
-      const preview = `<nav>${row(0, '<p class="standard-markdown"></p>')}${row(9, '')}</nav>`;
-      expect(await collectVirtualizedTurns(page(question + answer, 100, preview), fast)).toHaveLength(2);
+    const empty = '<p class="standard-markdown"></p>';
+    it.each([
+      ['an empty preview', empty],
+      ['an empty preview beside a thinking block', `${empty}<div data-timeline-text>${empty.replace('></', '>t</')}</div>`],
+    ])('exports on the walk when another list holds %s', async (_shape, preview) => {
+      const doc = page(question + answer, 100, `<nav>${row(0, preview)}${row(9, '')}</nav>`);
+      expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
     });
 
     // A second element for a position that was read is not a missing message.
