@@ -1,9 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Window } from 'happy-dom';
-import { collectVirtualizedTurns } from '../../../src/adapters/claude';
+import { collectVirtualizedTurns, extract } from '../../../src/adapters/claude';
 import { ExtractionError } from '../../../src/core/errors';
 import { selectors } from '../../../src/adapters/claude/selectors';
-import { ERR_CLAUDE_TURN_INDEX_MISSING, ERR_TURNS_UNREADABLE } from '../../../src/strings';
+import {
+  ERR_CLAUDE_COMPLETION_MARKER_MISSING,
+  ERR_CLAUDE_CONVERSATION_CHANGED,
+  ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT,
+  ERR_CLAUDE_TURN_INDEX_MISSING,
+  ERR_TURNS_UNREADABLE,
+} from '../../../src/strings';
 
 // Model Claude's *recycling* virtualization, the shape live measurement found on
 // 2026-07-25 (docs/live-dom-verification.md → Claude): the container reports its full
@@ -1066,7 +1072,7 @@ describe('collectVirtualizedTurns — recycling message list', () => {
         const body =
           index % 2 === 0
             ? `<div data-testid="user-message"><p>content ${index}</p></div>`
-            : `<div class="standard-markdown"><p>content ${index}</p></div>`;
+            : `<div data-is-streaming="false"><div class="standard-markdown"><p>content ${index}</p></div></div>`;
         const article = total === null ? '<div>' : `<div role="article" aria-setsize="${total}">`;
         return `<div data-index="${index}">${article}${body}</div></div>`;
       });
@@ -1108,6 +1114,111 @@ describe('collectVirtualizedTurns — recycling message list', () => {
 
     it('exports the rendered rows when none declares a total', async () => {
       expect(await collectVirtualizedTurns(page([0, 1, 2], null), fast)).toHaveLength(3);
+    });
+  });
+
+  // The fallback reads once, so nothing after it can replace a fragment: an answer still being
+  // written has to finish before the read, or fail the export.
+  describe('one-shot fallback against a response still being written', () => {
+    const page = (marker: string): Document => {
+      const window = new Window({ url: 'https://claude.ai/chat/a' });
+      window.document.write(
+        '<body><div data-autoscroll-container>' +
+          '<div data-index="0"><div role="article" aria-setsize="2">' +
+          '<div data-testid="user-message"><p>a question</p></div></div></div>' +
+          '<div data-index="1"><div role="article" aria-setsize="2">' +
+          `<div ${marker}><div class="standard-markdown"><p>partial</p></div></div></div></div>` +
+          '</div></body>',
+      );
+      return window.document as unknown as Document;
+    };
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    // `extract` reads whatever the document holds when the wait ends, title and URL included.
+    it.each([
+      ['fails loud when another conversation opened during the wait', '/chat/b', false],
+      ['exports when only the query changed during the wait', '/chat/a?panel=1', true],
+    ])('%s', async (_name, nextUrl, exports) => {
+      vi.useFakeTimers();
+      const doc = page('data-is-streaming="true"');
+      vi.stubGlobal('document', doc);
+      setTimeout(() => {
+        doc.defaultView!.history.pushState({}, '', nextUrl);
+        doc.querySelector(selectors.streamMarker)!.setAttribute(selectors.streamStateAttr, 'false');
+      }, 5000);
+      const reading = extract();
+      const outcome = exports
+        ? expect(reading).resolves.toMatchObject({ messages: [{ role: 'user' }, { role: 'assistant' }] })
+        : expect(reading).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+      await vi.runAllTimersAsync();
+      await outcome;
+    });
+
+    it('fails loud when the response never finishes', async () => {
+      await expect(
+        collectVirtualizedTurns(page('data-is-streaming="true"'), { stepDelayMs: 0, maxSteps: 20 }),
+      ).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+    });
+
+    it('waits for the response to finish and exports the finished text', async () => {
+      vi.useFakeTimers();
+      const doc = page('data-is-streaming="true"');
+      setTimeout(() => {
+        doc.querySelector('.standard-markdown p')!.textContent = 'partial, now complete';
+        doc.querySelector(selectors.streamMarker)!.setAttribute(selectors.streamStateAttr, 'false');
+      }, 5000);
+      const reading = collectVirtualizedTurns(doc);
+      await vi.runAllTimersAsync();
+      expect((await reading).map((m) => m.content)).toEqual(['a question', 'partial, now complete']);
+    });
+
+    it('waits while the marker is on but the answer has no text yet', async () => {
+      vi.useFakeTimers();
+      const doc = page('data-is-streaming="true"');
+      const marker = doc.querySelector(selectors.streamMarker)!;
+      marker.innerHTML = '';
+      setTimeout(() => {
+        marker.innerHTML = '<div class="standard-markdown"><p>the answer</p></div>';
+        marker.setAttribute(selectors.streamStateAttr, 'false');
+      }, 5000);
+      const reading = collectVirtualizedTurns(doc);
+      // Attached before the timers run, so an early rejection fails here and is not unhandled.
+      const read = expect(reading.then((ms) => ms.map((m) => m.content))).resolves.toEqual([
+        'a question',
+        'the answer',
+      ]);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
+    it('exports finished turns at once when the page has no indexed rows', async () => {
+      const doc = page('data-is-streaming="false"');
+      for (const row of Array.from(doc.querySelectorAll(selectors.turnRow))) {
+        row.removeAttribute(selectors.turnIndexAttr);
+      }
+      expect(await collectVirtualizedTurns(doc, { stepDelayMs: 0, maxSteps: 0 })).toHaveLength(2);
+    });
+
+    it('fails loud when no row carries the completion marker', async () => {
+      await expect(collectVirtualizedTurns(page(''), fast)).rejects.toThrow(
+        ERR_CLAUDE_COMPLETION_MARKER_MISSING,
+      );
+    });
+
+    // A hidden tab is the main way onto this path, and browsers stretch its timers: a bound that
+    // only counted rounds would hold the export for hours at one round a minute.
+    it('gives up on elapsed time when the tab throttles timers', async () => {
+      vi.useFakeTimers();
+      const started = Date.now();
+      const reading = collectVirtualizedTurns(page('data-is-streaming="true"'), { stepDelayMs: 30_000 });
+      const failure = expect(reading).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+      await vi.runAllTimersAsync();
+      await failure;
+      expect(Date.now() - started).toBe(60_000);
     });
   });
 
