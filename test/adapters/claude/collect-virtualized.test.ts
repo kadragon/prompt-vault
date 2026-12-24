@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { Window } from 'happy-dom';
 import { collectVirtualizedTurns } from '../../../src/adapters/claude';
 import { ExtractionError } from '../../../src/core/errors';
 import { selectors } from '../../../src/adapters/claude/selectors';
+import { ERR_CLAUDE_TURN_INDEX_MISSING } from '../../../src/strings';
 
 // Model Claude's *recycling* virtualization, the shape live measurement found on
 // 2026-07-25 (docs/live-dom-verification.md → Claude): the container reports its full
@@ -144,7 +146,7 @@ function makeWindowedDoc({
 }): Document {
   const scrollHeight = turns.length * TURN_H;
   let top = startAtBottom ? Math.max(0, scrollHeight - clientHeight) : 0;
-  // One `record()` call = one `querySelectorAll` for the turn selector = one round.
+  // One `record()` call = one `querySelectorAll` that returns turn nodes = one round.
   let rounds = 0;
   const container = {
     clientHeight,
@@ -197,6 +199,8 @@ function makeWindowedDoc({
   };
 
   const buildRow = (t: Turn, i: number) => ({
+    // The virtualizer row is a wrapper, never a turn node itself.
+    matches: (): boolean => false,
     getAttribute: (name: string): string | null =>
       name === 'data-index' && !t.unindexed ? String(t.indexOverride ?? i) : null,
     // Only an attachment row carries tiles and the user-exclusive edit control; every other
@@ -327,11 +331,12 @@ function makeWindowedDoc({
       if (sel === '[data-index]') {
         return turns.flatMap((t, i) => (intersects(i) && !t.unindexed ? [makeRow(t, i)] : []));
       }
-      // The one-shot fallback asks for rows and turns together and relies on the DOM returning
-      // them in document order — a row immediately before the nodes inside it. Modelled here so
-      // the fallback the walk takes when there is no scroll container (or it has zero height, a
-      // background tab) is exercised against the same recycling fake as the walk itself.
+      // The adapter asks for rows and turns together and relies on the DOM returning them in
+      // document order — a row immediately before the nodes inside it. Modelled here so the
+      // one-shot fallback the walk takes when there is no scroll container (or it has zero
+      // height, a background tab) is exercised against the same recycling fake as the walk.
       if (sel === '[data-index], [data-testid="user-message"], .standard-markdown') {
+        rounds++;
         return turns.flatMap((t, i) => {
           if (!intersects(i)) return [];
           return [...(t.unindexed ? [] : [makeRow(t, i)]), ...nodesIn(t, i)];
@@ -341,7 +346,7 @@ function makeWindowedDoc({
       rounds++;
       return visibleNodes();
     },
-    // One record() call = one turn-selector query, so this counts the walk's rounds. Read by
+    // One record() call = one query for turn nodes, so this counts the walk's rounds. Read by
     // the early-termination test, which has no other way to see that the walk stopped sooner.
     get __rounds(): number {
       return rounds;
@@ -583,6 +588,16 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     );
   });
 
+  // The turn above also leaves a hole at its own position, so the gap check would catch it
+  // alone. Past the last indexed row there is no hole, and only the missing index gives it away.
+  // The viewport holds the whole list, so an indexed row stays on screen while the walk settles.
+  it('fails loud when the turn without an index comes after every indexed row', async () => {
+    const turns = alternating(5);
+    turns.push({ role: 'user', content: 'a trailing turn', unindexed: true });
+    const doc = makeWindowedDoc({ turns, clientHeight: turns.length * TURN_H });
+    await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(ERR_CLAUDE_TURN_INDEX_MISSING);
+  });
+
   // The completeness oracle: a hole in the index range proves turns were missed. This is
   // the guarantee the ChatGPT adapter cannot make (see the residual in its review backlog).
   it('fails loud on a gap in the index range rather than returning a partial conversation', async () => {
@@ -772,6 +787,111 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     const messages = await collectVirtualizedTurns(makeWindowedDoc({ turns }), fast);
     expect(messages).toHaveLength(5);
     expect(messages[4]).toEqual({ role: 'user', content: '[File: notes.txt]' });
+  });
+
+  // Same unmeasured shape, split across the two rows: the text in one, the file in the other.
+  it('puts the file before the text when rows sharing an index hold one each', async () => {
+    const turns = alternating(6);
+    turns[4] = { role: 'user', content: 'have a look at this' };
+    turns[5] = { role: 'user', content: '', attachments: ['notes.txt'], indexOverride: 4 };
+    const messages = await collectVirtualizedTurns(makeWindowedDoc({ turns }), fast);
+    expect(messages).toHaveLength(5);
+    expect(messages[4]).toEqual({ role: 'user', content: '[File: notes.txt]\n\nhave a look at this' });
+  });
+
+  it('keeps the first row\'s file when rows sharing an index name different ones', async () => {
+    const turns = alternating(6);
+    turns[4] = { role: 'user', content: '', attachments: ['first.txt'] };
+    turns[5] = { role: 'user', content: '', attachments: ['second.txt'], indexOverride: 4 };
+    const doc = makeWindowedDoc({ turns, clientHeight: turns.length * TURN_H });
+    const messages = await collectVirtualizedTurns(doc, fast);
+    expect(messages[4]).toEqual({ role: 'user', content: '[File: first.txt]' });
+  });
+
+  // `data-index` is a generic virtualizer attribute. A row whose index is not a number has no
+  // position in the conversation, so its markers must not be able to abort the walk. This one
+  // carries both marker kinds, which fails the export on any row that is read.
+  it('does not read markers off a row that has no numeric index', async () => {
+    const turns = alternating(5);
+    turns.push({
+      role: 'assistant',
+      content: '',
+      artifact: { title: 'Widget', kind: 'Code · JSX' },
+      attachments: ['notes.txt'],
+      indexOverride: Number.NaN,
+    });
+    const messages = await collectVirtualizedTurns(makeWindowedDoc({ turns }), fast);
+    expect(messages.map((m) => m.content)).toEqual(alternating(5).map((t) => t.content));
+  });
+
+  // No measured page puts `data-index` on a turn node. If Claude ever does, the walk has to keep
+  // reading that node as a turn: treating it as a row alone would drop its text with no error.
+  const walkMarkup = (rows: string): Promise<unknown> => {
+    const doc = new Window().document as unknown as Document;
+    doc.body.innerHTML = `<div data-autoscroll-container>
+      <div data-index="0"><div data-testid="user-message"><p>q</p></div></div>${rows}</div>`;
+    const container = doc.querySelector(selectors.scrollContainer)!;
+    Object.defineProperties(container, { clientHeight: { value: 100 }, scrollHeight: { value: 100 } });
+    return collectVirtualizedTurns(doc, fast);
+  };
+
+  it('reads a turn node that carries the index of its own row', async () => {
+    const messages = await walkMarkup(`<div data-index="1">
+      <div data-testid="user-message"><p>one</p></div>
+      <div data-testid="user-message" data-index="1"><p>two</p></div></div>`);
+    expect(messages).toEqual([
+      { role: 'user', content: 'q' },
+      { role: 'user', content: 'one\n\ntwo' },
+    ]);
+  });
+
+  it('fails loud when a turn node carries an index that is not a number', async () => {
+    const rows = `<div data-index="1"><button><img alt="b.txt"></button><div data-testid="action-bar-edit"></div>
+      <div data-testid="user-message" data-index="x"><p>text</p></div></div>`;
+    await expect(walkMarkup(rows)).rejects.toThrow(ERR_CLAUDE_TURN_INDEX_MISSING);
+  });
+
+  // The walk and the one-shot fallback read the same page. A file marker once reached only the
+  // walk, and the fallback dropped the turn with no error (PR #52), so every measured row shape
+  // is held to one expected message on both paths.
+  it.each<[string, Turn, { role: string; content: string }]>([
+    [
+      'attachment-only',
+      { role: 'user', content: '', attachments: ['a.pdf'] },
+      { role: 'user', content: '[File: a.pdf]' },
+    ],
+    [
+      'text plus a file',
+      { role: 'user', content: 'see this', tiles: [{ shape: 'card', name: 'a.txt' }] },
+      { role: 'user', content: '[File: a.txt]\n\nsee this' },
+    ],
+    [
+      'thinking plus an answer',
+      { role: 'assistant', content: 'yes', thinking: 'a much longer line of reasoning' },
+      { role: 'assistant', content: 'yes' },
+    ],
+    [
+      'several nodes',
+      { role: 'assistant', content: 'one', extraNodes: ['two', 'three'] },
+      { role: 'assistant', content: 'one\n\ntwo\n\nthree' },
+    ],
+    [
+      'an artifact card',
+      { role: 'assistant', content: 'done', artifact: { title: 'Widget', kind: 'Code · JSX' } },
+      { role: 'assistant', content: '[Artifact: Widget (JSX)]\n\ndone' },
+    ],
+  ])('reads a row holding %s the same on the walk and the one-shot path', async (_shape, turn, expected) => {
+    const turns = alternating(4);
+    turns[2] = turn;
+    const walked = await collectVirtualizedTurns(makeWindowedDoc({ turns }), fast);
+    const rendered = makeWindowedDoc({ turns, clientHeight: 400 });
+    const noContainer = {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => rendered.querySelectorAll(sel),
+    } as unknown as Document;
+    const snapshot = await collectVirtualizedTurns(noContainer, fast);
+    expect(walked[2]).toEqual(expected);
+    expect(snapshot).toEqual(walked);
   });
 
   // Expanding a turn's thinking chip adds a second, un-nested `.standard-markdown` to the row,
