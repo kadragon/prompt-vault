@@ -255,7 +255,7 @@ describe('claudeAdapter.loadMoreRecentsConversations', () => {
       onProgress: (count) => progress.push(count),
     });
     expect(list?.map((conversation) => conversation.id)).toEqual(Array.from({ length: 9 }, (_, i) => String(i)));
-    expect(progress.at(-1)).toBe(9);
+    expect(progress).toEqual([3, 5, 8, 9]);
   });
 
   it('returns the rendered list without inventing paging when the port does not scroll', async () => {
@@ -409,6 +409,53 @@ describe.each(['/recents', '/chats'])('pending history readiness on %s', (path) 
     });
     expect(result?.map((chat) => chat.id)).toEqual([...Array.from({ length: 30 }, (_, id) => String(id)), 'ready']);
     expect(incomplete).toEqual([]);
+  });
+  it('keeps reading when the page replaces its table mid-walk', async () => {
+    const doc = historyRows(CHAT_ROW, path);
+    installFixedPort(doc, (writes) => {
+      if (writes === 1) doc.querySelector('main')!.innerHTML =
+        '<table><tbody><tr><td><a href="/chat/landed">Landed</a></td></tr></tbody></table>';
+    });
+    const progress: number[] = [];
+    const incomplete: boolean[] = [];
+    const result = await claudeAdapter.loadMoreRecentsConversations?.(doc, {
+      stepDelayMs: 0, stableRounds: 2, maxSteps: 12,
+      onProgress: (count) => progress.push(count), onIncomplete: () => incomplete.push(true),
+    });
+    expect(result?.map((chat) => chat.id)).toEqual(['ready', 'landed']);
+    expect(progress).toEqual([1, 2]);
+    expect(incomplete).toEqual([]);
+  });
+  it('waits every stable round at the end of the list before settling', async () => {
+    const doc = historyRows(CHAT_ROW, path);
+    installFixedPort(doc, (writes) => {
+      // The first quiet round has passed; one more is still required.
+      if (writes === 2) doc.querySelector('tbody')!.innerHTML = CHAT_ROW +
+        '<tr><td><a href="/chat/landed">Landed</a></td></tr>';
+    });
+    const result = await claudeAdapter.loadMoreRecentsConversations?.(doc, {
+      stepDelayMs: 0, stableRounds: 2, maxSteps: 12,
+    });
+    expect(result?.map((chat) => chat.id)).toEqual(['ready', 'landed']);
+  });
+  it('does not settle on quiet rounds while the port still scrolls', async () => {
+    const doc = historyRows(CHAT_ROW, path);
+    let top = 0;
+    Object.defineProperties(doc.querySelector('table'), {
+      clientHeight: { configurable: true, value: 60 },
+      scrollHeight: { configurable: true, value: 600 },
+      scrollTop: {
+        configurable: true, get: () => top, set: (value: number) => {
+          top = Math.min(value, 540);
+          if (top === 540) doc.querySelector('tbody')!.innerHTML = CHAT_ROW +
+            '<tr><td><a href="/chat/landed">Landed</a></td></tr>';
+        },
+      },
+    });
+    const result = await claudeAdapter.loadMoreRecentsConversations?.(doc, {
+      stepDelayMs: 0, stableRounds: 2, maxSteps: 30,
+    });
+    expect(result?.map((chat) => chat.id)).toEqual(['ready', 'landed']);
   });
   it('preserves thirty available chats and signals incomplete while spacer remains', async () => {
     const doc = historyRows(thirtyRows + SPACER, path);
