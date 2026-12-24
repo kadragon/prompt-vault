@@ -240,6 +240,7 @@ function makeWindowedDoc({
       }
       if (sel === '[data-testid="action-bar-edit"]') return hasTiles(t) && !t.noEditBar ? {} : null;
       const holdsTurn = !awaitingText(t) && !(hasTiles(t) && !t.content);
+      if (sel === selectors.turn) return holdsTurn ? {} : null;
       if (sel === `${selectors.messageArticle}, ${selectors.turn}`) {
         return holdsTurn || declaredTotal() !== null ? {} : null;
       }
@@ -637,10 +638,12 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
     });
 
-    it.each(paths)('fails loud on %s when the only readable message is a file', async (_path, clientHeight) => {
-      const file = row(0, '<div data-testid="action-bar-edit"></div><button><img alt="a.pdf"></button>');
-      const doc = page(file + row(1, ''), clientHeight);
-      await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(ExtractionError);
+    it.each(paths)('exports on %s when only an indexed element holds the edit control', async (_path, clientHeight) => {
+      const control = row(9, '<b data-testid="action-bar-edit"></b>');
+      const nested = page(question.replace(/<\/div>$/, `${control}</div>`), clientHeight);
+      expect(await collectVirtualizedTurns(nested, fast)).toHaveLength(1);
+      const beside = page(question + answer, clientHeight, `<nav>${control}</nav>`);
+      expect(await collectVirtualizedTurns(beside, fast)).toHaveLength(2);
     });
 
     // Without a declared total these rows are told apart only by where they stand.
