@@ -90,6 +90,12 @@ const STREAM_SETTLE_TIMEOUT_MS = STREAM_SETTLE_MAX_STEPS * SCROLL_STEP_DELAY_MS;
 // that is ~3s of bottom-parked rounds, so a wrapper still mounting is never mistaken for a
 // renamed attribute.
 const STREAM_MARKER_ABSENT_MAX_ROUNDS = 20;
+// How long a newest row holding nothing readable may still be an answer that is mounting. The same
+// measured window sizes it: the row can exist ~1.2s before its marker does. Past it the row is
+// taken for one this adapter cannot read, so the export names that cause within seconds, not after
+// the 60s stream bound. Rounds and elapsed time both end it, because a hidden tab stretches rounds.
+const ROW_MOUNT_MAX_ROUNDS = STREAM_MARKER_ABSENT_MAX_ROUNDS;
+const ROW_MOUNT_TIMEOUT_MS = ROW_MOUNT_MAX_ROUNDS * SCROLL_STEP_DELAY_MS;
 
 // Navigation-list tuning. Claude's measured sidebar/project surfaces are client-rendered;
 // there is no verified server-paging contract to wait for. The loader therefore walks the
@@ -1353,10 +1359,13 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
 
     // Pass 2 — back down to the last turn.
     const watchStreamMarker = streamMarkerWatchdog(doc);
+    const isNewestRowMounting = rowMountWatch(doc);
     const reachedBottom = await walk(container, stepDelayMs, options.maxSteps, record, {
       // Scroll position alone cannot distinguish a settled newest response from a response
       // that is still growing at the bottom. The measured marker is authoritative when the
       // newest assistant row is present; absent marker remains non-terminal while it mounts.
+      // Asked before `atEnd`: a mounting row has no marker yet, which is not the marker being gone.
+      holdAt: (c) => c.scrollTop + c.clientHeight >= c.scrollHeight - 1 && isNewestRowMounting(),
       atEnd: (c) => {
         const atBottom = c.scrollTop + c.clientHeight >= c.scrollHeight - 1;
         // Throws once the marker has been missing from the whole list for long enough to be a
@@ -1405,11 +1414,21 @@ async function walk(
     step: (c: HTMLElement) => void;
     stepPx: number;
     requiresStreamCompletion?: boolean;
+    /**
+     * Wait a round in place, without spending a step: on a long list the scrolling alone nearly
+     * fills the cap. It must end by itself, as `rowMountWatch` does.
+     */
+    holdAt?: (c: HTMLElement) => boolean;
   },
 ): Promise<boolean> {
   let atEndHits = 0;
   for (let step = 0; ; step++) {
     record();
+    while (motion.holdAt?.(container)) {
+      atEndHits = 0;
+      await delay(stepDelayMs);
+      record();
+    }
     if (motion.atEnd(container)) {
       if (++atEndHits >= END_SETTLE_ROUNDS) return true;
     } else {
@@ -1450,6 +1469,32 @@ function streamMarkerWatchdog(doc: Document): () => void {
 }
 
 /**
+ * A per-read check for a newest row that renders neither message text nor the user's edit control:
+ * right after a question is sent, the answer's row exists before anything in it does. `streamState`
+ * judges only rows it can recognize, so the older finished answers would read as settled and the
+ * new row as unreadable. True until the row fills in or the mount bound passes.
+ */
+function rowMountWatch(doc: Document): () => boolean {
+  let rounds = 0;
+  let since = 0;
+  return () => {
+    // `data-index` is a generic virtualizer attribute, so an indexed element elsewhere on the page
+    // must not pass for the newest message. The `messageArticle` test `readSnapshot` uses cannot
+    // decide it here: a row that is still mounting can lack that wrapper too.
+    const list = doc.querySelector(selectors.scrollContainer) ?? doc;
+    const newest = Array.from(list.querySelectorAll(selectors.turnRow))
+      .filter((row) => Number.isInteger(rowIndex(row)))
+      .reduce<Element | null>((last, row) => (last && rowIndex(last) > rowIndex(row) ? last : row), null);
+    if (!newest || newest.querySelector(`${selectors.turn}, ${selectors.userActionBar}`)) {
+      rounds = 0;
+      return false;
+    }
+    if (rounds++ === 0) since = Date.now();
+    return rounds < ROW_MOUNT_MAX_ROUNDS && Date.now() - since < ROW_MOUNT_TIMEOUT_MS;
+  };
+}
+
+/**
  * A check that fails the export once the page shows another conversation than it did when the
  * guard was made. Reading a live page can take a minute, and Claude swaps conversations inside the
  * same document. It has to run on EVERY round, before that round reads: comparing only the start
@@ -1475,10 +1520,15 @@ async function waitForStreamToSettle(
   const { stepDelayMs = SCROLL_STEP_DELAY_MS, maxSteps = STREAM_SETTLE_MAX_STEPS } = options;
   const deadline = Date.now() + STREAM_SETTLE_TIMEOUT_MS;
   const watchStreamMarker = streamMarkerWatchdog(doc);
-  for (let step = 0; isAnswerUnfinished(doc); step++) {
-    watchStreamMarker();
-    if (step >= maxSteps || Date.now() >= deadline) {
-      throw new ExtractionError(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+  const isNewestRowMounting = rowMountWatch(doc);
+  for (let step = 0; ; ) {
+    // The mount wait has its own bound, so it neither spends nor trips the stream bound.
+    if (!isNewestRowMounting()) {
+      if (!isAnswerUnfinished(doc)) return;
+      watchStreamMarker();
+      if (step++ >= maxSteps || Date.now() >= deadline) {
+        throw new ExtractionError(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+      }
     }
     await delay(stepDelayMs);
     requireSameConversation();
