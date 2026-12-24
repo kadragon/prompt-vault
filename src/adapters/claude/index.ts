@@ -1487,14 +1487,16 @@ function rowMountWatch(doc: Document): () => boolean {
   return () => {
     // `data-index` is a generic virtualizer attribute, so an indexed element elsewhere on the page
     // must not pass for the newest message. The `messageArticle` test `readSnapshot` uses cannot
-    // decide it alone: a row that is still mounting can lack that wrapper, so it counts when it
-    // stands beside a row that is known to be a message.
+    // decide it: a row that is still mounting can lack that wrapper. The scroll container holds the
+    // message list, so it decides when there is one. Otherwise the row must stand beside a row that
+    // is known to be a message.
+    const container = doc.querySelector(selectors.scrollContainer);
     const rows = Array.from(doc.querySelectorAll(selectors.turnRow));
     const isMessageRow = (row: Element): boolean =>
       row.querySelector(`${selectors.messageArticle}, ${selectors.turn}`) !== null;
     const lists = new Set(rows.filter(isMessageRow).map((row) => row.parentElement));
     const newest = rows
-      .filter((row) => lists.has(row.parentElement) && Number.isInteger(rowIndex(row)))
+      .filter((row) => (container ? container.contains(row) : lists.has(row.parentElement)) && Number.isInteger(rowIndex(row)))
       .reduce<Element | null>((last, row) => (last && rowIndex(last) > rowIndex(row) ? last : row), null);
     if (!newest || newest.querySelector(`${selectors.turn}, ${selectors.userActionBar}`)) {
       rounds = 0;

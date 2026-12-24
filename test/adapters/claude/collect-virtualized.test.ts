@@ -164,6 +164,8 @@ function makeWindowedDoc({
   const container = {
     clientHeight,
     scrollHeight,
+    // Every row sits inside the scroll container, as it does live.
+    contains: (): boolean => true,
     get scrollTop(): number {
       return top;
     },
@@ -554,6 +556,14 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     turns[count - 1] = { ...turns[count - 1], bareUntilRound: 10 };
     const messages = await collectVirtualizedTurns(makeWindowedDoc({ turns, setSize: count }), fast);
     expect(messages.map((m) => m.content)).toEqual(alternating(count).map((t) => t.content));
+  });
+
+  // A one-row viewport recycles every older row away, so nothing beside the bare row vouches for it.
+  it('waits for a bare newest row that is the only row rendered', async () => {
+    const turns = alternating(4);
+    turns[3] = { ...turns[3], bareUntilRound: 25 };
+    const messages = await collectVirtualizedTurns(makeWindowedDoc({ turns, clientHeight: 100 }), fast);
+    expect(messages.map((m) => m.content)).toEqual(alternating(4).map((t) => t.content));
   });
 
   it.each([4, 2])('soon names a newest row that stays unreadable, in a conversation of %i', async (count) => {
