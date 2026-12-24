@@ -100,6 +100,11 @@ interface Turn {
   streamMissing?: boolean;
   /** Keep the measured stream wrapper true forever to exercise the bounded wait. */
   streamNeverSettles?: boolean;
+  /**
+   * Marked as generating with no `.standard-markdown` at all for the first N record() rounds,
+   * then the finished answer. Whether the live page passes through this state is unmeasured.
+   */
+  noTextUntilRound?: number;
   /** A measured assistant artifact card outside `.standard-markdown`. */
   artifact?: { title: string; kind: string };
 }
@@ -162,7 +167,8 @@ function makeWindowedDoc({
     },
     set scrollTop(v: number) {
       // A stuck container ignores scroll writes (never advances toward either end).
-      if (!stuckScroll) top = Math.max(0, Math.min(v, scrollHeight));
+      // Clamped like a real scroll port: a walk waiting at the bottom must not scroll past the rows.
+      if (!stuckScroll) top = Math.max(0, Math.min(v, scrollHeight - clientHeight));
     },
   };
 
@@ -181,8 +187,11 @@ function makeWindowedDoc({
   const declaredTotal = (): number | null =>
     typeof setSize === 'function' ? setSize(rounds) : setSize;
 
+  const awaitingText = (t: Turn): boolean =>
+    t.noTextUntilRound !== undefined && rounds <= t.noTextUntilRound;
+
   const streamValue = (t: Turn): 'true' | 'false' => {
-    if (t.streamNeverSettles) return 'true';
+    if (t.streamNeverSettles || awaitingText(t)) return 'true';
     const generating =
       (t.partial && rounds <= STREAMING_ROUNDS) ||
       t.thinkingOnly === true ||
@@ -224,12 +233,13 @@ function makeWindowedDoc({
             };
       }
       if (sel === '[data-testid="action-bar-edit"]') return hasTiles(t) && !t.noEditBar ? {} : null;
-      if (sel === selectors.assistantMarkdown) return t.role === 'assistant' ? {} : null;
+      if (sel === selectors.assistantMarkdown) return t.role === 'assistant' && !awaitingText(t) ? {} : null;
       if (sel === selectors.streamMarker && t.role === 'assistant' && !t.streamMissing) {
         return {
           getAttribute: (name: string): string | null =>
             name === selectors.streamStateAttr ? streamValue(t) : null,
-          querySelector: (nested: string): unknown => (nested === selectors.assistantMarkdown ? {} : null),
+          querySelector: (nested: string): unknown =>
+            nested === selectors.assistantMarkdown && !awaitingText(t) ? {} : null,
         };
       }
       return null;
@@ -302,6 +312,7 @@ function makeWindowedDoc({
   const nodesIn = (t: Turn, i: number): unknown[] => {
     if (!intersects(i)) return [];
     if (hasTiles(t) && !t.content) return [];
+    if (awaitingText(t)) return [];
     const nodes: unknown[] = [];
     // Thinking first: live 2026-07-29 measured `md[0]` as the thinking text and `md[1]` as
     // the answer, which is why an unfiltered join PREPENDS the reasoning to the message.
@@ -501,6 +512,26 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     await expect(
       collectVirtualizedTurns(makeWindowedDoc({ turns }), { stepDelayMs: 0, maxSteps: 20 }),
     ).rejects.toThrow(/streaming state/);
+  });
+
+  // The newest row can carry `true` before it holds any answer text. Judging only rows that hold
+  // `.standard-markdown` skipped it, so the older answers read as settled and the export failed
+  // with the unreadable-message error (#194).
+  it('waits for a newest answer that is marked streaming before it holds any text', async () => {
+    const turns = alternating(4);
+    turns[3] = { ...turns[3], noTextUntilRound: 40 };
+    const doc = makeWindowedDoc({ turns, setSize: 4 });
+    const messages = await collectVirtualizedTurns(doc, fast);
+    expect(messages.map((m) => m.content)).toEqual(alternating(4).map((t) => t.content));
+    expect(roundsOf(doc)).toBeGreaterThan(40);
+  });
+
+  it('names the unfinished answer when a streaming row never gets any text', async () => {
+    const turns = alternating(4);
+    turns[3] = { ...turns[3], noTextUntilRound: Number.POSITIVE_INFINITY };
+    await expect(
+      collectVirtualizedTurns(makeWindowedDoc({ turns, setSize: 4 }), { stepDelayMs: 0, maxSteps: 20 }),
+    ).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
   });
 
   it('returns nothing, rather than a turn-index error, when the only turn seen has no index', async () => {

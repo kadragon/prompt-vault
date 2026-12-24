@@ -1489,10 +1489,14 @@ type StreamState = 'settled' | 'streaming' | 'pending' | 'invalid';
  * wrapper around `.standard-markdown`, not an attribute on the row itself. A missing marker
  * means the assistant row is still mounting, so it remains pending; it never proves that the
  * response finished. Any rendered `true` marker keeps the walk open, even if an older row also
- * reports `false`.
+ * reports `false`, and even if its own row holds no answer text yet.
  */
 function streamState(doc: Document): StreamState {
   const allRows = Array.from(doc.querySelectorAll(selectors.turnRow));
+  const isMarkedStreaming = (row: Element): boolean =>
+    row.querySelector(selectors.streamMarker)?.getAttribute(selectors.streamStateAttr) === 'true';
+  if (allRows.some(isMarkedStreaming)) return 'streaming';
+
   const assistantRows = allRows
     .filter((row) => row.querySelector(selectors.assistantMarkdown) !== null)
     .sort((a, b) => rowIndex(a) - rowIndex(b));
@@ -1510,7 +1514,6 @@ function streamState(doc: Document): StreamState {
     }
     if (!marker.querySelector(selectors.assistantMarkdown)) return 'invalid';
     const value = marker.getAttribute(selectors.streamStateAttr);
-    if (value === 'true') return 'streaming';
     if (value === 'false') {
       if (row === assistantRows[assistantRows.length - 1]) newest = 'settled';
       continue;
