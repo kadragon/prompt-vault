@@ -380,9 +380,9 @@ describe('claudeAdapter.extract', () => {
     // Live 2026-07-25: every indexed row carries a `role="article"` with `aria-setsize`
     // (112/112 across four conversations), the attachment-only row included. It is what tells a
     // conversation row from any other indexed element on the page, so the rows here render it.
-    const attachmentRow = (index: number, tiles: string, extra = ''): string =>
+    const attachmentRow = (index: number, tiles: string, extra = '', total = 2): string =>
       `<div data-index="${index}">` +
-      '<div role="article" aria-setsize="2"></div>' +
+      `<div role="article" aria-setsize="${total}"></div>` +
       '<div data-testid="action-bar-edit"></div>' +
       tiles +
       extra +
@@ -423,6 +423,7 @@ describe('claudeAdapter.extract', () => {
           0,
           '<button><img alt="notes.txt"></button>',
           '<div data-testid="user-message"><p>have a look at this</p></div>',
+          1,
         ) +
         '</body>';
       const convo = await claudeAdapter.extract(docFrom(html));

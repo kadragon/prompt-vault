@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { collectVirtualizedTurns } from '../../../src/adapters/claude';
 import { ExtractionError } from '../../../src/core/errors';
 import { selectors } from '../../../src/adapters/claude/selectors';
-import { ERR_CLAUDE_TURN_INDEX_MISSING } from '../../../src/strings';
+import { ERR_CLAUDE_TURN_INDEX_MISSING, ERR_TURNS_UNREADABLE } from '../../../src/strings';
 
 // Model Claude's *recycling* virtualization, the shape live measurement found on
 // 2026-07-25 (docs/live-dom-verification.md → Claude): the container reports its full
@@ -1053,6 +1053,61 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     expect(messages[3]).toEqual({
       role: 'user',
       content: '[File: notes.txt]\n\nhave a look at this',
+    });
+  });
+
+  // The fallback scrolls nothing, so whatever the virtualizer happened to render is all it sees.
+  // The total every live row declares (112/112 on 2026-07-25) is the only evidence of the rest.
+  describe('one-shot fallback against the declared total', () => {
+    const page = (indices: number[], totals: number | null | number[], extra = ''): Document => {
+      const window = new Window();
+      const rows = indices.map((index, i) => {
+        const total = Array.isArray(totals) ? totals[i] : totals;
+        const body =
+          index % 2 === 0
+            ? `<div data-testid="user-message"><p>content ${index}</p></div>`
+            : `<div class="standard-markdown"><p>content ${index}</p></div>`;
+        const article = total === null ? '<div>' : `<div role="article" aria-setsize="${total}">`;
+        return `<div data-index="${index}">${article}${body}</div></div>`;
+      });
+      window.document.write(`<body>${rows.join('')}${extra}</body>`);
+      return window.document as unknown as Document;
+    };
+
+    it.each([
+      ['a middle window', [50, 51], 56],
+      ['a missing first row', [1, 2, 3], 4],
+      ['a missing interior row', [0, 1, 3], 4],
+      ['a missing last row', [0, 1, 2], 4],
+      ['a missing position though as many rows as declared were read', [0, 1, 7], 3],
+    ])('fails loud on %s', async (_, indices, total) => {
+      await expect(collectVirtualizedTurns(page(indices, total), fast)).rejects.toThrow(
+        ERR_TURNS_UNREADABLE,
+      );
+    });
+
+    it('fails loud on a partial read behind a zero-height container (background tab)', async () => {
+      // happy-dom does no layout, so the container's `clientHeight` is 0 as in a hidden tab.
+      const doc = page([50, 51], 56, '<div data-autoscroll-container></div>');
+      expect(doc.querySelector(selectors.scrollContainer)?.clientHeight).toBe(0);
+      await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(ERR_TURNS_UNREADABLE);
+    });
+
+    it('does not let an indexed element outside the message list fill a missing position', async () => {
+      const doc = page([0, 1, 2], 4, '<nav><div data-index="3">Another chat</div></nav>');
+      await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(ERR_TURNS_UNREADABLE);
+    });
+
+    it('exports every message when all declared rows are rendered', async () => {
+      expect(await collectVirtualizedTurns(page([0, 1, 2, 3], 4), fast)).toHaveLength(4);
+    });
+
+    it('takes the smallest declared total, so a turn arriving mid-export does not fail it', async () => {
+      expect(await collectVirtualizedTurns(page([0, 1, 2], [3, 3, 4]), fast)).toHaveLength(3);
+    });
+
+    it('exports the rendered rows when none declares a total', async () => {
+      expect(await collectVirtualizedTurns(page([0, 1, 2], null), fast)).toHaveLength(3);
     });
   });
 
