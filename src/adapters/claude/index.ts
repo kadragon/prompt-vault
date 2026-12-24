@@ -711,7 +711,7 @@ function listRecentsConversations(root: ParentNode = document): SidebarConversat
   return snapshot.conversations;
 }
 
-function readRecentsConversations(root: ParentNode): { conversations: SidebarConversation[]; loading: boolean } {
+function readRecentsConversations(root: ParentNode): ListSnapshot {
   const pageUrl = ownerDocument(root)?.defaultView?.location?.href ?? '';
   const table = resolveRecentsTable(root);
   if (!table) {
@@ -871,7 +871,7 @@ async function openRecentsHome(homeUrl: string, opts: OpenConversationOptions = 
  * account, and `onIncomplete` is kept for the same reason: a walk that hits the step cap while
  * rows are still appearing resolves with what it has AND signals that the list may be short,
  * rather than presenting a truncated history as complete (AGENTS.md #4). Throwing instead would
- * discard every conversation the walk did find (see `loadMoreConversations`).
+ * discard every conversation the walk did find (see `walkConversationList`).
  */
 async function loadMoreRecentsConversations(
   root: ParentNode = document,
@@ -888,38 +888,9 @@ async function loadMoreRecentsConversations(
   const initial = readRecentsConversations(root);
   if (container.scrollHeight <= container.clientHeight && !initial.loading) return initial.conversations;
 
-  const acc = new Map<string, SidebarConversation>();
-  let previousTop = -1;
-  let lastCount = -1;
-  let stable = 0;
-  const stepDelayMs = options.stepDelayMs ?? 150;
-  const stableRounds = options.stableRounds ?? NAV_STABLE_ROUNDS;
-  const maxSteps = options.maxSteps ?? NAV_ABSOLUTE_MAX_STEPS;
-
-  for (let step = 0; step < maxSteps; step++) {
-    // Re-enumerated from `root` each round rather than from the table captured above, so a list
-    // that re-renders its table while paging is still read.
-    const snapshot = readRecentsConversations(root);
-    for (const conversation of snapshot.conversations) {
-      if (!acc.has(conversation.id)) acc.set(conversation.id, conversation);
-    }
-    if (acc.size > lastCount) {
-      options.onProgress?.(acc.size);
-      stable = 0;
-    } else if (!snapshot.loading && isPortClamped(container, previousTop)) {
-      stable++;
-      if (stable >= stableRounds) return [...acc.values()];
-    } else {
-      stable = 0;
-    }
-    previousTop = container.scrollTop;
-    lastCount = acc.size;
-    advanceScrollPort(container, NAV_SCROLL_STEP_FRACTION);
-    await delay(stepDelayMs);
-  }
-
-  options.onIncomplete?.();
-  return [...acc.values()];
+  // Re-enumerated from `root` each round rather than from the table captured above, so a list
+  // that re-renders its table while paging is still read.
+  return walkConversationList(container, () => readRecentsConversations(root), options);
 }
 
 function currentPageUrlPath(): string {
@@ -969,6 +940,39 @@ async function loadMoreConversations(
       : findScrollableAncestor(sidebar);
   if (container.scrollHeight <= container.clientHeight) return listConversations(root);
 
+  return walkConversationList(
+    container,
+    () => ({
+      conversations: collectNavigationConversations(
+        sidebar.querySelectorAll(selectors.sidebarConversationLink),
+        documentOrigin(root),
+        'sidebar',
+      ),
+      loading: false,
+    }),
+    options,
+  );
+}
+
+/** One read of a rendered list. `loading` means rows are still owed, so the walk must not settle. */
+interface ListSnapshot {
+  conversations: SidebarConversation[];
+  loading: boolean;
+}
+
+/**
+ * Step `container` to the end of its list, accumulating what `read` returns each round. The
+ * sidebar and `/recents` loaders share it; each supplies its own port and read.
+ *
+ * Settles only after `stableRounds` rounds with nothing new, nothing loading and the port clamped.
+ * At the step cap it fires `onIncomplete` and still resolves: the bulk panel reads that flag only
+ * after the promise RESOLVES, and throwing would discard every conversation the walk did find.
+ */
+async function walkConversationList(
+  container: HTMLElement,
+  read: () => ListSnapshot,
+  options: LoadMoreOptions,
+): Promise<SidebarConversation[]> {
   const acc = new Map<string, SidebarConversation>();
   let previousTop = -1;
   let lastCount = -1;
@@ -978,18 +982,14 @@ async function loadMoreConversations(
   const maxSteps = options.maxSteps ?? NAV_ABSOLUTE_MAX_STEPS;
 
   for (let step = 0; step < maxSteps; step++) {
-    const current = collectNavigationConversations(
-      sidebar.querySelectorAll(selectors.sidebarConversationLink),
-      documentOrigin(root),
-      'sidebar',
-    );
-    for (const conversation of current) {
+    const { conversations, loading } = read();
+    for (const conversation of conversations) {
       if (!acc.has(conversation.id)) acc.set(conversation.id, conversation);
     }
     if (acc.size > lastCount) {
       options.onProgress?.(acc.size);
       stable = 0;
-    } else if (isPortClamped(container, previousTop)) {
+    } else if (!loading && isPortClamped(container, previousTop)) {
       stable++;
       if (stable >= stableRounds) return [...acc.values()];
     } else {
@@ -1001,10 +1001,6 @@ async function loadMoreConversations(
     await delay(stepDelayMs);
   }
 
-  // `onIncomplete` is the shared contract for a resolved-but-short list (src/adapters/types.ts),
-  // and the bulk panel only reads its flag after the promise RESOLVES. Throwing here would
-  // discard every conversation the walk did find and replace the partial list with a bare
-  // error, so the accumulated set is returned alongside the signal instead.
   options.onIncomplete?.();
   return [...acc.values()];
 }
