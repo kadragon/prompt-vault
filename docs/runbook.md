@@ -68,5 +68,5 @@ Delegation-gate evidence (if ever added) lives in `.claude/tmp/` (gitignored).
 
 ## Sweep trigger policy
 
-Manual: run a harness/lint sweep between features. No CI yet (Level 1 harness); add a GitHub Actions
-lint+build gate to reach Level 2.
+CI (`.github/workflows/ci.yml`) runs the version check, lint, type-check, tests and build on every PR
+and every push to `main`. Harness sweeps stay manual: run one between features.

@@ -48,6 +48,6 @@ Claude, Gemini 모두 사이드바에서 되고 ChatGPT와 Claude는 프로젝�
 **Screenshots:** `assets/store/ko/screenshot-0{1..5}-*.png`, all five in numbered order. The
 English upload set omits shot 3; the Korean set keeps it.
 
-Korean prose shipped to users goes through the `humanize-korean` skill before it lands. The
-description below is that skill's output; the summary reuses its wording (`남겨 둡니다`,
-`브라우저 밖으로 나가는 일`) rather than introducing fresh untreated prose.
+Korean prose shipped to users goes through the `kr-style` skill before it lands. The
+description below came from the `humanize-korean` skill used before it; the summary reuses its
+wording (`남겨 둡니다`, `브라우저 밖으로 나가는 일`) rather than introducing fresh untreated prose.

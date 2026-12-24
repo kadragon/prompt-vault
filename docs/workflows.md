@@ -38,8 +38,9 @@ including a real load-unpacked run where relevant.
 **Step 5: Feature-complete evaluation** — before a Web Store release, or when a feature ships new
 user-visible UI, spawn `product-evaluator` against `docs/eval-criteria.md`.
 
-**Step 6: Version bump & handoff** — bump `manifest.json` version + `package.json` if present. Leave
-uncommitted for the review cycle.
+**Step 6: Handoff** — hand the change to the review cycle. Do not bump the version in an ordinary
+change: merging a new `package.json` version to `main` publishes a GitHub Release. Only the `release`
+skill (`.claude/skills/release/SKILL.md`) bumps it.
 
 **GitHub queue issues:** Label each issue `task-queue` and state the goal and concrete acceptance
 criteria agreed before coding. Use GitHub issue dependencies for work that needs another issue to
