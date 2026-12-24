@@ -1546,12 +1546,12 @@ function containedRows(root: ParentNode): Element[] {
 }
 
 /**
- * The parents of the rendered rows that hold a turn node. Nothing weaker is evidence of the message
- * list: another list may use the article role, and an edit control may stand in an element of its own.
+ * The parents of the rendered rows that hold a turn node with text. Nothing weaker is evidence of the
+ * message list: another list may use the article role, and an edit control may stand in an element of its own.
  * Only the innermost row around a turn counts, so an indexed element around the whole list does not.
  */
 function messageLists(root: ParentNode): Set<Element | null> {
-  const rows = containedRows(root).filter((row) => row.querySelector(selectors.turn));
+  const rows = containedRows(root).filter((row) => row.querySelector(selectors.turn)?.textContent?.trim());
   const outer = new Set(rows.map((row) => row.parentElement?.closest(selectors.turnRow)));
   return new Set(rows.filter((row) => !outer.has(row)).map((row) => row.parentElement));
 }
@@ -1559,15 +1559,17 @@ function messageLists(root: ParentNode): Set<Element | null> {
 /**
  * The positions of rendered rows that belong to the message list but were not read, for a page that
  * declares no total. `data-index` alone does not make a message, so a row counts only when it stands
- * in one of `lists`, holds no turn node, and is not part of another row of those lists.
+ * in one of `lists`, holds no turn node, and is not inside another indexed element. Anything less
+ * certain is left out, so that a page that exports today never starts to fail over it.
  */
 function unreadPositions(root: ParentNode, lists: Set<Element | null>, isRead: (index: number) => boolean): number[] {
-  const inLists = (row: Element): boolean => lists.has(row.parentElement);
   return containedRows(root)
-    .filter((row) => {
-      const outer = row.parentElement?.closest(selectors.turnRow);
-      return inLists(row) && !(outer && inLists(outer)) && !row.querySelector(selectors.turn);
-    })
+    .filter(
+      (row) =>
+        lists.has(row.parentElement) &&
+        !row.parentElement?.closest(selectors.turnRow) &&
+        !row.querySelector(selectors.turn),
+    )
     .map(rowIndex)
     .filter((index) => index >= 0 && !isRead(index));
 }

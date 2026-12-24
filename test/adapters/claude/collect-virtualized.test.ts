@@ -240,7 +240,7 @@ function makeWindowedDoc({
       }
       if (sel === '[data-testid="action-bar-edit"]') return hasTiles(t) && !t.noEditBar ? {} : null;
       const holdsTurn = !awaitingText(t) && !(hasTiles(t) && !t.content);
-      if (sel === selectors.turn) return holdsTurn ? {} : null;
+      if (sel === selectors.turn) return holdsTurn ? { textContent: t.content } : null;
       if (sel === `${selectors.messageArticle}, ${selectors.turn}`) {
         return holdsTurn || declaredTotal() !== null ? {} : null;
       }
@@ -662,9 +662,15 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       expect(await collectVirtualizedTurns(page(list, clientHeight, '', outside), fast)).toHaveLength(2);
     });
 
-    it.each(paths)('fails loud on %s when the list itself stands in an indexed element', async (_path, clientHeight) => {
-      const doc = page(wrap(question + row(1, '')), clientHeight);
-      await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(ExtractionError);
+    it.each(paths)('exports on %s when every message holds a nested row and an empty one beside it', async (_path, clientHeight) => {
+      const inner = (html: string, index: number): string => row(index, html + row(9, ''));
+      const doc = page(inner(question, 0) + inner(answer, 1), clientHeight);
+      expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
+    });
+
+    it('exports on the walk when another list holds an empty preview', async () => {
+      const preview = `<nav>${row(0, '<p class="standard-markdown"></p>')}${row(9, '')}</nav>`;
+      expect(await collectVirtualizedTurns(page(question + answer, 100, preview), fast)).toHaveLength(2);
     });
 
     // A second element for a position that was read is not a missing message.
