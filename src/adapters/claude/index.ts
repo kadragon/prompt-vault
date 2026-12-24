@@ -1023,17 +1023,10 @@ export async function extract(root: ParentNode = document, options: WalkOptions 
   // at once and off-screen turns are removed, so a single `querySelectorAll` sees a
   // fraction of the conversation. Collect by walking the viewport. Fixture roots are
   // fully materialized, so they use the one-shot read.
-  const startPath = pagePath(root);
   const messages =
     root === (globalThis as { document?: Document }).document
       ? await collectVirtualizedTurns(root as Document, options)
       : readSnapshot(root);
-
-  // Reading a live page can take a minute, and Claude swaps conversations inside the same
-  // document, so the turns, title and URL could belong to a chat the user opened meanwhile.
-  if (pagePath(root) !== startPath) {
-    throw new ExtractionError(ERR_CLAUDE_CONVERSATION_CHANGED);
-  }
 
   if (messages.length === 0) {
     throw new ExtractionError(ERR_CLAUDE_NO_MESSAGES);
@@ -1259,9 +1252,10 @@ interface CollectedTurn {
  * The snapshot waits for the newest answer to finish first, under the walk's own stream rules.
  */
 export async function collectVirtualizedTurns(doc: Document, options: WalkOptions = {}): Promise<Message[]> {
+  const requireSameConversation = conversationGuard(doc);
   const container = doc.querySelector<HTMLElement>(selectors.scrollContainer);
   if (!container || container.clientHeight === 0) {
-    await waitForStreamToSettle(doc, options);
+    await waitForStreamToSettle(doc, options, requireSameConversation);
     return readSnapshot(doc);
   }
 
@@ -1291,6 +1285,7 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
   let declaredTotal: number | null = null;
 
   const record = (): void => {
+    requireSameConversation();
     for (const row of Array.from(doc.querySelectorAll(selectors.turnRow))) {
       const index = rowIndex(row);
       if (Number.isInteger(index)) seenRowIndices.add(index);
@@ -1455,10 +1450,28 @@ function streamMarkerWatchdog(doc: Document): () => void {
 }
 
 /**
+ * A check that fails the export once the page shows another conversation than it did when the
+ * guard was made. Reading a live page can take a minute, and Claude swaps conversations inside the
+ * same document. It has to run on EVERY round, before that round reads: comparing only the start
+ * with the end misses a user who opened another chat and came back, whose turns the walk would
+ * have stored under this chat's row positions. A visit shorter than one round is still not seen.
+ */
+function conversationGuard(doc: Document): () => void {
+  const startPath = pagePath(doc);
+  return () => {
+    if (pagePath(doc) !== startPath) throw new ExtractionError(ERR_CLAUDE_CONVERSATION_CHANGED);
+  };
+}
+
+/**
  * Hold the one-shot fallback until the newest answer has finished, or fail loud: a single read
  * would otherwise save the partial text with no error (AGENTS.md #4).
  */
-async function waitForStreamToSettle(doc: Document, options: WalkOptions): Promise<void> {
+async function waitForStreamToSettle(
+  doc: Document,
+  options: WalkOptions,
+  requireSameConversation: () => void,
+): Promise<void> {
   const { stepDelayMs = SCROLL_STEP_DELAY_MS, maxSteps = STREAM_SETTLE_MAX_STEPS } = options;
   const deadline = Date.now() + STREAM_SETTLE_TIMEOUT_MS;
   const watchStreamMarker = streamMarkerWatchdog(doc);
@@ -1468,6 +1481,7 @@ async function waitForStreamToSettle(doc: Document, options: WalkOptions): Promi
       throw new ExtractionError(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
     }
     await delay(stepDelayMs);
+    requireSameConversation();
   }
 }
 

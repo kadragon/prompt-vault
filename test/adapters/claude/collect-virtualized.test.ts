@@ -1148,6 +1148,44 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     });
   });
 
+  // The walk stores turns by row position and keeps the longer text, so a chat opened and left
+  // again mid-walk would overwrite this chat's messages (#196).
+  describe('another conversation opened and left again during the read', () => {
+    const rows = (question: string, answer: string, streaming = false): string =>
+      `<div data-index="0"><div data-testid="user-message"><p>${question}</p></div></div>
+       <div data-index="1"><div data-is-streaming="${streaming}">
+         <div class="standard-markdown"><p>${answer}</p></div></div></div>`;
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it.each([
+      ['the scrolling walk', 100, false],
+      ['the one-shot fallback', 0, true],
+    ])('fails loud on %s', async (_path, clientHeight, streaming) => {
+      vi.useFakeTimers();
+      const doc = new Window({ url: 'https://claude.ai/chat/a' }).document as unknown as Document;
+      doc.body.innerHTML = `<div data-autoscroll-container>${rows('a?', 'a!', streaming)}</div>`;
+      vi.stubGlobal('document', doc);
+      const container = doc.querySelector(selectors.scrollContainer)!;
+      Object.defineProperties(container, {
+        clientHeight: { value: clientHeight },
+        scrollHeight: { value: 100 },
+      });
+      const show = (path: string, html: string): void => {
+        doc.defaultView!.history.pushState({}, '', path);
+        container.innerHTML = html;
+      };
+      setTimeout(() => show('/chat/b', rows('a longer question from B', 'a longer answer from B', streaming)), 100);
+      setTimeout(() => show('/chat/a', rows('a?', 'a!')), 200);
+      const outcome = expect(extract()).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+      await vi.runAllTimersAsync();
+      await outcome;
+    });
+  });
+
   // The fallback reads once, so nothing after it can replace a fragment: an answer still being
   // written has to finish before the read, or fail the export.
   describe('one-shot fallback against a response still being written', () => {
