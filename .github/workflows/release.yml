@@ -17,9 +17,12 @@ on:
         description: 'Version to publish — must equal package.json at the selected ref (e.g. 1.12.1)'
         required: true
 
-# Never cancel a release mid-publish; queue instead.
+# Never cancel a release mid-publish; queue instead. The default queue holds one pending run
+# and a newer run cancels it, which would drop a waiting version bump: the replacement run
+# compares against an already-bumped tip and exits green. `max` holds up to 100.
 concurrency:
   group: release-main
+  queue: max
   cancel-in-progress: false
 
 permissions:
