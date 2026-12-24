@@ -9,6 +9,7 @@ import {
   ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT,
   ERR_CLAUDE_TURN_INDEX_MISSING,
   ERR_TURNS_UNREADABLE,
+  errClaudeUnreadableRowsMessage,
 } from '../../../src/strings';
 
 // Model Claude's *recycling* virtualization, the shape live measurement found on
@@ -172,7 +173,7 @@ function makeWindowedDoc({
     set scrollTop(v: number) {
       // A stuck container ignores scroll writes (never advances toward either end).
       // Clamped like a real scroll port: a walk waiting at the bottom must not scroll past the rows.
-      if (!stuckScroll) top = Math.max(0, Math.min(v, scrollHeight - clientHeight));
+      if (!stuckScroll) top = Math.max(0, Math.min(v, container.scrollHeight - clientHeight));
     },
   };
 
@@ -239,6 +240,7 @@ function makeWindowedDoc({
       }
       if (sel === '[data-testid="action-bar-edit"]') return hasTiles(t) && !t.noEditBar ? {} : null;
       const holdsTurn = !awaitingText(t) && !(hasTiles(t) && !t.content);
+      if (sel === selectors.turn) return holdsTurn ? {} : null;
       if (sel === `${selectors.messageArticle}, ${selectors.turn}`) {
         return holdsTurn || declaredTotal() !== null ? {} : null;
       }
@@ -259,6 +261,7 @@ function makeWindowedDoc({
     // Both tile shapes come back from ONE query, in the order they were declared — so an
     // adapter that grouped by shape instead of preserving document order is visible here.
     querySelectorAll: (sel: string): unknown[] => {
+      if (sel === selectors.turn) return awaitingText(t) || !t.content ? [] : [{ textContent: t.content, closest: () => null }];
       if (sel === ATTACHMENT_TILES) {
         return tilesOf(t).map((tile) => ({
           matches: (s: string): boolean => s === 'button > img[alt]' && tile.shape === 'tile',
@@ -583,6 +586,164 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(/could not read/);
   });
 
+  // With no declared total, only the row itself says a message is missing: the file would end at the
+  // user's question (#199).
+  describe('a newest row that stays empty when no row declares a total', () => {
+    const row = (index: number, body: string): string => `<div data-index="${index}">${body}</div>`;
+    const question = row(0, '<div data-testid="user-message"><p>a question</p></div>');
+    const answer = row(
+      1,
+      '<div data-is-streaming="false"><div class="standard-markdown"><p>an answer</p></div></div>',
+    );
+    const page = (list: string, clientHeight: number, inContainer = '', outside = ''): Document => {
+      const doc = new Window({ url: 'https://claude.ai/chat/a' }).document as unknown as Document;
+      doc.body.innerHTML = `<div data-autoscroll-container><div>${list}</div>${inContainer}</div>${outside}`;
+      Object.defineProperties(doc.querySelector(selectors.scrollContainer)!, {
+        clientHeight: { value: clientHeight },
+        scrollHeight: { value: 100 },
+      });
+      return doc;
+    };
+    const paths: [string, number][] = [
+      ['the scrolling walk', 100],
+      ['the one-shot read', 0],
+    ];
+
+    it.each(paths)('fails loud on %s', async (_path, clientHeight) => {
+      await expect(collectVirtualizedTurns(page(question + row(1, ''), clientHeight), fast)).rejects.toThrow(
+        clientHeight ? errClaudeUnreadableRowsMessage([1]) : ERR_TURNS_UNREADABLE,
+      );
+    });
+
+    // Older rows are recycled away, so only earlier rounds show which list the bare row belongs to.
+    it('fails loud on the walk when it is the only row rendered', async () => {
+      const turns = alternating(4);
+      turns[3] = { ...turns[3], bareUntilRound: Number.POSITIVE_INFINITY };
+      await expect(collectVirtualizedTurns(makeWindowedDoc({ turns, clientHeight: 100 }), fast)).rejects.toThrow(
+        errClaudeUnreadableRowsMessage([3]),
+      );
+    });
+
+    const stray = '<nav><div data-index="7">Another chat</div></nav>';
+    it.each(
+      paths.flatMap(([path, clientHeight]) => [
+        [path, 'outside the scroll container', page(question + answer, clientHeight, '', stray)] as const,
+        [path, 'beside the message list', page(question + answer, clientHeight, stray)] as const,
+        [
+          path,
+          'inside a message',
+          page(question + answer.replace('an answer', 'an answer<span data-index="7"></span>'), clientHeight),
+        ] as const,
+      ]),
+    )('exports on %s with an indexed element %s', async (_path, _where, doc) => {
+      expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
+    });
+
+    it.each(paths)('exports on %s when only an indexed element holds the edit control', async (_path, clientHeight) => {
+      const control = row(9, '<b data-testid="action-bar-edit"></b>');
+      const nested = page(question.replace(/<\/div>$/, `${control}</div>`), clientHeight);
+      expect(await collectVirtualizedTurns(nested, fast)).toHaveLength(1);
+      const beside = page(question + answer, clientHeight, `<nav>${control}</nav>`);
+      expect(await collectVirtualizedTurns(beside, fast)).toHaveLength(2);
+    });
+
+    it.each(paths)('fails loud on %s when the known message starts with an empty block', async (_path, clientHeight) => {
+      const blocks = '<div class="standard-markdown"></div><div class="standard-markdown"><p>text</p></div>';
+      const doc = page(row(0, `<div data-is-streaming="false">${blocks}</div>`) + row(1, ''), clientHeight);
+      await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(
+        clientHeight ? errClaudeUnreadableRowsMessage([1]) : ERR_TURNS_UNREADABLE,
+      );
+    });
+
+    // Without a declared total these rows are told apart only by where they stand.
+    const wrap = (html: string): string => `<div data-index="7"><div>${html}</div></div>`;
+    const foreign = (body: string): string =>
+      `<nav><div data-index="8"><div role="article" aria-setsize="-1">${body}</div></div><div data-index="9"></div></nav>`;
+    it.each([
+      ['the scrolling walk', 'a list elsewhere has an article of unknown size', 100, question + answer, foreign('')],
+      ['the scrolling walk', 'a list beside the messages has an article of unknown size', 100, question + answer + foreign(''), ''],
+      ['the scrolling walk', 'the whole list stands in an indexed element', 100, wrap(question + answer), ''],
+      ['the one-shot read', 'the whole list stands in an indexed element', 0, wrap(question + answer), ''],
+      ['the one-shot read', 'an answer stands in a nested row', 0, question + row(1, answer.replace('"1"', '"9"') + row(8, '')), ''],
+      ['the scrolling walk', 'a list child has a negative index', 100, question + answer + row(-1, ''), ''],
+      ['the one-shot read', 'a list child has a negative index', 0, question + answer + row(-1, ''), ''],
+    ])('exports on %s when %s', async (_path, _shape, clientHeight, list, outside) => {
+      expect(await collectVirtualizedTurns(page(list, clientHeight, '', outside), fast)).toHaveLength(2);
+    });
+
+    it.each(paths)('exports on %s when every message holds a nested row and an empty one beside it', async (_path, clientHeight) => {
+      const inner = (html: string, index: number): string => row(index, html + row(9, ''));
+      const doc = page(inner(question, 0) + inner(answer, 1), clientHeight);
+      expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
+    });
+
+    const empty = '<p class="standard-markdown"></p>';
+    it.each([
+      ['an empty preview', empty],
+      ['an empty preview beside a thinking block', `${empty}<div data-timeline-text>${empty.replace('></', '>t</')}</div>`],
+    ])('exports on the walk when another list holds %s', async (_shape, preview) => {
+      const doc = page(question + answer, 100, `<nav>${row(0, preview)}${row(9, '')}</nav>`);
+      expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
+    });
+
+    // A second element for a position that was read is not a missing message.
+    it.each(paths)('exports on %s when an empty row repeats a position that was read', async (_path, clientHeight) => {
+      expect(await collectVirtualizedTurns(page(question + answer + row(0, ''), clientHeight), fast)).toHaveLength(2);
+    });
+  });
+
+  // The scrolling alone takes 400 rounds each way here, so a bound shared with it left almost nothing
+  // for the wait at the bottom (#200).
+  describe('a running answer at the end of a very long conversation', () => {
+    afterEach(() => vi.useRealTimers());
+
+    /** Runs the walk on fake time; `onBottom` fires once, when the downward pass arrives. */
+    const longChat = (onBottom: (last: Turn, container: { scrollHeight: number }) => void) => {
+      vi.useFakeTimers();
+      const turns = alternating(500);
+      const last = (turns[499] = { ...turns[499], streamNeverSettles: true });
+      const doc = makeWindowedDoc({ turns, clientHeight: 250 });
+      const container = doc.querySelector(selectors.scrollContainer) as HTMLElement;
+      expect(container.scrollHeight / (container.clientHeight / 2)).toBe(400);
+      let sawTop = false;
+      const watch = setInterval(() => {
+        if (container.scrollTop === 0) sawTop = true;
+        if (!sawTop || container.scrollTop + container.clientHeight < container.scrollHeight) return;
+        clearInterval(watch);
+        onBottom(last, container);
+      }, 50);
+      return collectVirtualizedTurns(doc);
+    };
+
+    it.each([
+      ['keeps its height', 0],
+      ['grows on every round', 2],
+    ])('waits for an answer that finishes 10 s after the bottom and %s', async (_case, growth) => {
+      const reading = longChat((last, container) => {
+        const grow = setInterval(() => (container.scrollHeight += growth), 150);
+        setTimeout(() => {
+          clearInterval(grow);
+          last.streamNeverSettles = false;
+        }, 10_000);
+      });
+      const read = expect(reading).resolves.toHaveLength(500);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
+    it('still fails about 60 s after the bottom when the answer never finishes', async () => {
+      let arrived = 0;
+      let failed = 0;
+      const reading = longChat(() => (arrived = Date.now()));
+      reading.catch(() => (failed = Date.now()));
+      const failure = expect(reading).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+      await vi.runAllTimersAsync();
+      await failure;
+      expect(arrived).toBeGreaterThan(0);
+      expect(Math.abs(failed - arrived - 60_000)).toBeLessThan(1000);
+    });
+  });
+
   // A file-only row has no turn node either, but its edit control already says who sent it.
   it('does not wait on a newest message that holds only a file', async () => {
     const turns = alternating(3);
@@ -601,6 +762,7 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     // newest row forever; expose one so it can finish.
     const settledRow = {
       getAttribute: (): string | null => null,
+      querySelectorAll: (): unknown[] => [],
       querySelector: (sel: string): unknown => {
         if (sel === selectors.assistantMarkdown) return {};
         if (sel === selectors.streamMarker) {

@@ -74,8 +74,8 @@ const END_SETTLE_ROUNDS = 2;
 // bound is derived from the live scroll height each iteration).
 const WALK_ABSOLUTE_MAX_STEPS = 2000;
 // A live response can remain at the bottom while it streams for tens of seconds. The
-// measured stream marker is the completion signal, so the bottom dwell needs a bound larger
-// than the geometry-derived scroll-step count while still refusing an unending stream.
+// measured stream marker is the completion signal, so the bottom dwell has a bound of its own,
+// apart from the scroll-step count, while still refusing an unending stream.
 const STREAM_SETTLE_MAX_STEPS = 400;
 // The same bound as elapsed time, for the one-shot fallback. Its usual cause is a hidden tab,
 // where browsers stretch timers to as long as a minute, so a count of rounds alone could hold
@@ -1020,7 +1020,7 @@ async function walkConversationList(
 export interface WalkOptions {
   /** Milliseconds to wait after each scroll step before re-reading the DOM. */
   stepDelayMs?: number;
-  /** Absolute step cap per pass; exceeding it before reaching the end fails loud. */
+  /** Bound on the scroll steps of a pass, and on its wait at the bottom; exceeding either fails loud. */
   maxSteps?: number;
 }
 
@@ -1171,8 +1171,8 @@ function readRows<K>(root: ParentNode, keyOf: (row: Element) => K | null): RowRe
  * `buildMessages`, this path has no walk to blame and keeps the one generic message.
  *
  * Rows that never rendered are invisible to that check, so the positions read are also compared
- * with the total the rows declare. With no declared total there is nothing to compare against,
- * and the read stands, as in `buildMessages`.
+ * with the total the rows declare. With no declared total, only a row that did render can show that
+ * a message is missing.
  *
  * This path is not fixtures-only: `collectVirtualizedTurns` falls back to it live whenever
  * there is no scroll container or it has zero height (a background tab). It reads whatever is
@@ -1187,7 +1187,7 @@ function readSnapshot(root: ParentNode): Message[] {
   // whole document, so without this gate one stray indexed element anywhere on the page (a
   // sidebar, a menu, any other virtualized widget) would abort an otherwise working export. The
   // walk is not exposed the same way: a stray index only reaches `seenRowIndices`, which selects
-  // error wording, and `declaredRowTotal` already reads `messageArticle` and so ignores it.
+  // error wording, and its other checks read `messageArticle` or `unreadPositions` and so ignore it.
   //
   // Gating the FAILURE and not the marker scan is deliberate: an over-narrow gate here can only
   // lose a loud error, never invent content, and `messageArticle` was measured on every indexed
@@ -1216,15 +1216,19 @@ function readSnapshot(root: ParentNode): Message[] {
     }
   }
 
-  if (messages.length > 0 && (dropped > 0 || missesDeclaredRow(positions, declaredTotal))) {
+  // `messageArticle` needs a declared total. Without one, a row beside a known message counts.
+  const incomplete =
+    declaredTotal === null
+      ? unreadPositions(root, messageLists(root), (index) => positions.has(index)).length > 0
+      : missesDeclaredRow(positions, declaredTotal);
+  if (messages.length > 0 && (dropped > 0 || incomplete)) {
     throw new ExtractionError(ERR_TURNS_UNREADABLE);
   }
   return messages;
 }
 
-/** Whether any position `0…total-1` is absent. A null `total` means no row declared one. */
-function missesDeclaredRow(positions: Set<number>, total: number | null): boolean {
-  if (total === null) return false;
+/** Whether any position `0…total-1` is absent. */
+function missesDeclaredRow(positions: Set<number>, total: number): boolean {
   for (let i = 0; i < total; i++) if (!positions.has(i)) return true;
   return false;
 }
@@ -1296,9 +1300,13 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
   // measurement found rows go from absent straight to the full count, never through a
   // partial one (docs/live-dom-verification.md).
   let declaredTotal: number | null = null;
+  // Kept across rounds: a small viewport can end with only the newest row rendered, and nothing
+  // beside it to show that it is a message.
+  const lists = new Set<Element | null>();
 
   const record = (): void => {
     requireSameConversation();
+    for (const list of messageLists(doc)) lists.add(list);
     for (const row of Array.from(doc.querySelectorAll(selectors.turnRow))) {
       const index = rowIndex(row);
       if (Number.isInteger(index)) seenRowIndices.add(index);
@@ -1391,7 +1399,14 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
       throw new ExtractionError(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
     }
 
-    return buildMessages(turns, seenRowIndices, sawUnindexedTurn, declaredTotal);
+    const messages = buildMessages(turns, seenRowIndices, sawUnindexedTurn, declaredTotal);
+    // With no declared total, a last row that rendered but was never read leaves no gap to find.
+    // Judged on what is rendered now, so a row that came and went cannot fail the export.
+    if (declaredTotal === null && messages.length > 0) {
+      const unread = unreadPositions(doc, lists, (index) => turns.has(index));
+      if (unread.length > 0) throw unreadableRowsError(unread);
+    }
+    return messages;
   } finally {
     container.scrollTop = restoreScrollTop;
   }
@@ -1400,10 +1415,15 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
 /**
  * Step a scroll container toward one end, running `record` on every round (including
  * before the first step and after the last). Resolves true once the end has held for
- * `END_SETTLE_ROUNDS` consecutive rounds, false if the step cap was hit first — the
- * caller decides whether that is fatal. The cap is recomputed from the live scroll height
+ * `END_SETTLE_ROUNDS` consecutive rounds, false if a bound was hit first — the
+ * caller decides whether that is fatal. The scroll cap is recomputed from the live scroll height
  * each round so a list that grows as it hydrates is not cut short, while a stuck loop
  * still terminates.
+ *
+ * With `requiresStreamCompletion`, rounds near the bottom are waiting, not scrolling, and have
+ * their own bound: on a long list the scrolling alone would use up a shared one. "Near" is one
+ * step, not exactly at the bottom, because an answer being written can grow on every round and
+ * so keep the walk just short of the end.
  *
  * Deliberately NOT ended early on the declared row total, even though `collectVirtualizedTurns`
  * now reads one — "every position is filled" is not "every turn is finished". The bottom pass
@@ -1422,14 +1442,16 @@ async function walk(
     stepPx: number;
     requiresStreamCompletion?: boolean;
     /**
-     * Wait a round in place, without spending a step: on a long list the scrolling alone nearly
-     * fills the cap. It must end by itself, as `rowMountWatch` does.
+     * Wait a round in place, without spending either bound. It must end by itself, as
+     * `rowMountWatch` does.
      */
     holdAt?: (c: HTMLElement) => boolean;
   },
 ): Promise<boolean> {
   let atEndHits = 0;
-  for (let step = 0; ; step++) {
+  let scrollSteps = 0;
+  let waitRounds = 0;
+  for (;;) {
     record();
     while (motion.holdAt?.(container)) {
       atEndHits = 0;
@@ -1441,9 +1463,16 @@ async function walk(
     } else {
       atEndHits = 0;
     }
-    const geometryCap = Math.ceil(container.scrollHeight / motion.stepPx) + END_SETTLE_ROUNDS + 5;
-    const cap = maxSteps ?? Math.max(geometryCap, motion.requiresStreamCompletion ? STREAM_SETTLE_MAX_STEPS : geometryCap);
-    if (step >= cap || step >= WALK_ABSOLUTE_MAX_STEPS) return false;
+    const belowViewport = container.scrollHeight - container.clientHeight - container.scrollTop;
+    if (motion.requiresStreamCompletion && belowViewport <= motion.stepPx) {
+      if (waitRounds++ >= (maxSteps ?? STREAM_SETTLE_MAX_STEPS)) return false;
+    } else {
+      const geometryCap = Math.ceil(container.scrollHeight / motion.stepPx) + END_SETTLE_ROUNDS + 5;
+      // The floor leaves a short list room to scroll again when growth moves its end away.
+      const cap = maxSteps ?? (motion.requiresStreamCompletion ? Math.max(geometryCap, STREAM_SETTLE_MAX_STEPS) : geometryCap);
+      if (scrollSteps >= cap || scrollSteps >= WALK_ABSOLUTE_MAX_STEPS) return false;
+      scrollSteps++;
+    }
     motion.step(container);
     await delay(stepDelayMs);
   }
@@ -1507,6 +1536,44 @@ function rowMountWatch(doc: Document): () => boolean {
     if (rounds++ === 0) since = Date.now();
     return rounds < ROW_MOUNT_MAX_ROUNDS && Date.now() - since < ROW_MOUNT_TIMEOUT_MS;
   };
+}
+
+/** The indexed rows of the message list's scroll container, or of `root` when it has none. */
+function containedRows(root: ParentNode): Element[] {
+  const container = root.querySelector(selectors.scrollContainer);
+  const rows = Array.from(root.querySelectorAll(selectors.turnRow));
+  return container ? rows.filter((row) => container.contains(row)) : rows;
+}
+
+/**
+ * The parents of the rendered rows that hold a turn node with text that `readRows` keeps. Nothing weaker is evidence of the
+ * message list: another list may use the article role, and an edit control may stand in an element of its own.
+ * Only the innermost row around a turn counts, so an indexed element around the whole list does not.
+ */
+function messageLists(root: ParentNode): Set<Element | null> {
+  const rows = containedRows(root).filter((row) =>
+    dropThinkingBlocks(Array.from(row.querySelectorAll(selectors.turn))).some((turn) => turn.textContent?.trim()),
+  );
+  const outer = new Set(rows.map((row) => row.parentElement?.closest(selectors.turnRow)));
+  return new Set(rows.filter((row) => !outer.has(row)).map((row) => row.parentElement));
+}
+
+/**
+ * The positions of rendered rows that belong to the message list but were not read, for a page that
+ * declares no total. `data-index` alone does not make a message, so a row counts only when it stands
+ * in one of `lists`, holds no turn node, and is not inside another indexed element. Anything less
+ * certain is left out, so that a page that exports today never starts to fail over it.
+ */
+function unreadPositions(root: ParentNode, lists: Set<Element | null>, isRead: (index: number) => boolean): number[] {
+  return containedRows(root)
+    .filter(
+      (row) =>
+        lists.has(row.parentElement) &&
+        !row.parentElement?.closest(selectors.turnRow) &&
+        !row.querySelector(selectors.turn),
+    )
+    .map(rowIndex)
+    .filter((index) => index >= 0 && !isRead(index));
 }
 
 /**
@@ -1651,7 +1718,7 @@ function declaredRowTotal(row: Element): number | null {
  * range that passes both tests and exports as a plausible partial — the silent truncation
  * AGENTS.md #4 exists to prevent. Claude declares the conversation's row count on every row,
  * so a shortfall against it is proof. Null when no row declared one, in which case this check
- * is skipped and the pre-existing behavior stands.
+ * is skipped, and the caller looks for a rendered row that was never read instead.
  */
 function buildMessages(
   turns: Map<number, CollectedTurn>,
