@@ -49,5 +49,5 @@ Claude, Gemini 모두 사이드바에서 되고 ChatGPT와 Claude는 프로젝�
 English upload set omits shot 3; the Korean set keeps it.
 
 Korean prose shipped to users goes through the `kr-style` skill before it lands. The
-description below came from the `humanize-korean` skill used before it; the summary reuses its
-wording (`남겨 둡니다`, `브라우저 밖으로 나가는 일`) rather than introducing fresh untreated prose.
+description below was first written with the `humanize-korean` skill, and later edits (#128, #142)
+went through `kr-style`. The summary reuses its wording (`남겨 둡니다`, `브라우저 밖으로 나가는 일`) rather than introducing fresh untreated prose.
