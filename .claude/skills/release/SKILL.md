@@ -56,5 +56,5 @@ not the store.
 ## Korean copy
 
 Store listing text, release notes, and announcement posts written in Korean go through the
-`humanize-korean` skill before they land (AGENTS.md → Language Policy). Drafting them inline
+`kr-style` skill before they land (AGENTS.md → Language Policy). Drafting them inline
 reads as machine-translated.
