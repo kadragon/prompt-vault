@@ -729,6 +729,10 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       expect(await readWhile(list(5, 6) + row(5, 6, ''))).toEqual([`error: ${errClaudeUnreadableRowsMessage([5])}`]);
     });
 
+    it('fails loud when only its empty row is rendered, so no message declares the new total', async () => {
+      expect(await readWhile(row(4, 5, ''))).toEqual([`error: ${errClaudeUnreadableRowsMessage([4])}`]);
+    });
+
     // Where the rows stand on the live page is not recorded, so a row's own total has to be enough.
     it.each([
       ['each row has a wrapper of its own', (rows: string) => rows.replace(/<div data-index/g, '</section><section>$&')],

@@ -1571,10 +1571,10 @@ function messageLists(root: ParentNode): Set<Element | null> {
 /**
  * The positions of rendered rows that belong to the message list but were not read, for rows that the
  * smallest declared total does not cover. `data-index` alone does not make a message, so a row without
- * a turn node counts only when it declares one of `totals`, the totals known messages declare, and lies
- * within it, or when it stands in one of `lists` and not inside another indexed element. A row past
- * every one of `totals` never counts. Anything less certain is left out, so that a page that exports
- * today never starts to fail over it.
+ * a turn node counts only when it stands in one of `lists` and not inside another indexed element, or
+ * when it declares one of `totals`, the totals known messages declare. It must also lie within the total
+ * it declares, or within the largest of `totals` when it declares none. Anything less certain is left
+ * out, so that a page that exports today never starts to fail over it.
  *
  * Accepted: an unread last row is still missed when no row declares a total and each row has a wrapper
  * of its own, every readable row holds only a file, or the rows stand inside another indexed element.
@@ -1588,19 +1588,16 @@ function unreadPositions(
   isRead: (index: number) => boolean,
 ): number[] {
   const end = totals.size > 0 ? Math.max(...totals) : Number.POSITIVE_INFINITY;
-  const declaresKnownTotal = (row: Element): boolean => {
-    const total = declaredRowTotal(row);
-    return total !== null && totals.has(total) && rowIndex(row) < total;
-  };
   return containedRows(root)
-    .filter(
-      (row) =>
-        !row.querySelector(selectors.turn) &&
-        (declaresKnownTotal(row) ||
-          (lists.has(row.parentElement) && !row.parentElement?.closest(selectors.turnRow))),
-    )
+    .filter((row) => {
+      if (row.querySelector(selectors.turn)) return false;
+      const inList = lists.has(row.parentElement) && !row.parentElement?.closest(selectors.turnRow);
+      const total = declaredRowTotal(row);
+      if (total === null) return inList && rowIndex(row) < end;
+      return (inList || totals.has(total)) && rowIndex(row) < total;
+    })
     .map(rowIndex)
-    .filter((index) => index >= 0 && index < end && !isRead(index));
+    .filter((index) => index >= 0 && !isRead(index));
 }
 
 /**
