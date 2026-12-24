@@ -742,6 +742,12 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     it.each([
       ['its answer finishes', list(6, 6), '', 6],
       ['an indexed element outside the message list is empty', list(6, 6), '<nav><div data-index="5"></div></nav>', 6],
+      [
+        'another list in the scroll container declares a larger total',
+        `${list(4, 4)}<section>${row(5, 10, '')}</section><div data-index="4"></div>`,
+        '',
+        4,
+      ],
       ['the list holds an empty element past every declared total', list(4, 4) + '<div data-index="4"></div>', '', 4],
     ])('exports when %s', async (_case, later, outside, count) => {
       expect(await readWhile(later, outside)).toEqual(Array.from({ length: count }, (_, i) => `content ${i}`));

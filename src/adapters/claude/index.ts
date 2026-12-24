@@ -1219,7 +1219,7 @@ function readSnapshot(root: ParentNode): Message[] {
   // `messageArticle` needs a declared total. Without one, a row beside a known message counts.
   const incomplete =
     declaredTotal === null
-      ? unreadPositions(root, messageLists(root), (index) => positions.has(index)).length > 0
+      ? unreadPositions(root, messageLists(root), new Set(), (index) => positions.has(index)).length > 0
       : missesDeclaredRow(positions, declaredTotal);
   if (messages.length > 0 && (dropped > 0 || incomplete)) {
     throw new ExtractionError(ERR_TURNS_UNREADABLE);
@@ -1300,9 +1300,9 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
   // measurement found rows go from absent straight to the full count, never through a
   // partial one (docs/live-dom-verification.md).
   let declaredTotal: number | null = null;
-  // The largest, only to tell a message that arrived during the walk from an indexed element that
-  // no total counts. It never decides how many messages the export must hold.
-  let largestTotal: number | null = null;
+  // Every total declared by a row with a turn node, only to tell a message that arrived during the walk
+  // from another list's element. They never decide how many messages the export must hold.
+  const messageTotals = new Set<number>();
   // Kept across rounds: a small viewport can end with only the newest row rendered, and nothing
   // beside it to show that it is a message.
   const lists = new Set<Element | null>();
@@ -1315,7 +1315,7 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
       if (Number.isInteger(index)) seenRowIndices.add(index);
       const total = declaredRowTotal(row);
       if (total !== null && (declaredTotal === null || total < declaredTotal)) declaredTotal = total;
-      if (total !== null && (largestTotal === null || total > largestTotal)) largestTotal = total;
+      if (total !== null && row.querySelector(selectors.turn)) messageTotals.add(total);
     }
 
     // Each round reads whole rows FIRST, joining several turn nodes inside one row, and dedupes
@@ -1408,8 +1408,7 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
     // total, or when it arrived during the walk and so lies past the smallest one.
     // Judged on what is rendered now, so a row that came and went cannot fail the export.
     if (messages.length > 0) {
-      const end = largestTotal ?? Number.POSITIVE_INFINITY;
-      const unread = unreadPositions(doc, lists, (index) => turns.has(index) || index >= end);
+      const unread = unreadPositions(doc, lists, messageTotals, (index) => turns.has(index));
       if (unread.length > 0) throw unreadableRowsError(unread);
     }
     return messages;
@@ -1572,25 +1571,36 @@ function messageLists(root: ParentNode): Set<Element | null> {
 /**
  * The positions of rendered rows that belong to the message list but were not read, for rows that the
  * smallest declared total does not cover. `data-index` alone does not make a message, so a row without
- * a turn node counts only when it declares a total that covers it, or when it stands in one of `lists`
- * and not inside another indexed element. Anything less certain is left out, so that a page that
- * exports today never starts to fail over it.
+ * a turn node counts only when it declares one of `totals`, the totals known messages declare, and lies
+ * within it, or when it stands in one of `lists` and not inside another indexed element. A row past
+ * every one of `totals` never counts. Anything less certain is left out, so that a page that exports
+ * today never starts to fail over it.
  *
  * Accepted: an unread last row is still missed when no row declares a total and each row has a wrapper
  * of its own, every readable row holds only a file, or the rows stand inside another indexed element.
  * Every live row measured declares a total (docs/live-dom-verification.md → Claude → 2026-07-25), so
  * no known page has these layouts.
  */
-function unreadPositions(root: ParentNode, lists: Set<Element | null>, isRead: (index: number) => boolean): number[] {
+function unreadPositions(
+  root: ParentNode,
+  lists: Set<Element | null>,
+  totals: Set<number>,
+  isRead: (index: number) => boolean,
+): number[] {
+  const end = totals.size > 0 ? Math.max(...totals) : Number.POSITIVE_INFINITY;
+  const declaresKnownTotal = (row: Element): boolean => {
+    const total = declaredRowTotal(row);
+    return total !== null && totals.has(total) && rowIndex(row) < total;
+  };
   return containedRows(root)
     .filter(
       (row) =>
         !row.querySelector(selectors.turn) &&
-        (rowIndex(row) < (declaredRowTotal(row) ?? 0) ||
+        (declaresKnownTotal(row) ||
           (lists.has(row.parentElement) && !row.parentElement?.closest(selectors.turnRow))),
     )
     .map(rowIndex)
-    .filter((index) => index >= 0 && !isRead(index));
+    .filter((index) => index >= 0 && index < end && !isRead(index));
 }
 
 /**
