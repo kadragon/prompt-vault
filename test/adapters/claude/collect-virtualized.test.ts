@@ -637,12 +637,19 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       expect(await collectVirtualizedTurns(doc, fast)).toHaveLength(2);
     });
 
+    it.each(paths)('fails loud on %s when the only readable message is a file', async (_path, clientHeight) => {
+      const file = row(0, '<div data-testid="action-bar-edit"></div><button><img alt="a.pdf"></button>');
+      const doc = page(file + row(1, ''), clientHeight);
+      await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(ExtractionError);
+    });
+
     // Without a declared total these rows are told apart only by where they stand.
     const wrap = (html: string): string => `<div data-index="7"><div>${html}</div></div>`;
     const foreign = (body: string): string =>
       `<nav><div data-index="8"><div role="article" aria-setsize="-1">${body}</div></div><div data-index="9"></div></nav>`;
     it.each([
       ['the scrolling walk', 'a list elsewhere has an article of unknown size', 100, question + answer, foreign('')],
+      ['the scrolling walk', 'a list beside the messages has an article of unknown size', 100, question + answer + foreign(''), ''],
       ['the scrolling walk', 'the whole list stands in an indexed element', 100, wrap(question + answer), ''],
       ['the one-shot read', 'the whole list stands in an indexed element', 0, wrap(question + answer), ''],
       ['the one-shot read', 'an answer stands in a nested row', 0, question + row(1, answer.replace('"1"', '"9"') + row(8, '')), ''],

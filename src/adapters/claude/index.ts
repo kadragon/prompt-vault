@@ -1523,6 +1523,8 @@ function rowMountWatch(doc: Document): () => boolean {
     const rows = Array.from(doc.querySelectorAll(selectors.turnRow)).filter(
       (row) => !row.parentElement?.closest(selectors.turnRow),
     );
+    const isMessageRow = (row: Element): boolean =>
+      row.querySelector(`${selectors.messageArticle}, ${selectors.turn}`) !== null;
     const lists = new Set(rows.filter(isMessageRow).map((row) => row.parentElement));
     const newest = rows
       .filter((row) => (container ? container.contains(row) : lists.has(row.parentElement)) && Number.isInteger(rowIndex(row)))
@@ -1536,11 +1538,6 @@ function rowMountWatch(doc: Document): () => boolean {
   };
 }
 
-/** Whether an indexed row is known to be a message: it has the article wrapper or a turn node. */
-function isMessageRow(row: Element): boolean {
-  return row.querySelector(`${selectors.messageArticle}, ${selectors.turn}`) !== null;
-}
-
 /** The indexed rows of the message list's scroll container, or of `root` when it has none. */
 function containedRows(root: ParentNode): Element[] {
   const container = root.querySelector(selectors.scrollContainer);
@@ -1549,11 +1546,12 @@ function containedRows(root: ParentNode): Element[] {
 }
 
 /**
- * The parents of the rendered rows that are known to be messages. Only the innermost row around a
- * message counts, so an indexed element around the whole list is not taken for a message itself.
+ * The parents of the rendered rows that hold a message: a turn node, or the user's edit control. The
+ * article wrapper is no evidence here, because another list may use that generic role. Only the
+ * innermost row around a message counts, so an indexed element around the whole list does not.
  */
 function messageLists(root: ParentNode): Set<Element | null> {
-  const rows = containedRows(root).filter(isMessageRow);
+  const rows = containedRows(root).filter((row) => row.querySelector(`${selectors.turn}, ${selectors.userActionBar}`));
   const outer = new Set(rows.map((row) => row.parentElement?.closest(selectors.turnRow)));
   return new Set(rows.filter((row) => !outer.has(row)).map((row) => row.parentElement));
 }
