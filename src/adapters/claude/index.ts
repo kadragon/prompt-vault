@@ -245,7 +245,7 @@ function readRowMarkers(el: Element): { artifact: string; files: string } | null
     if (el.querySelector(selectors.messageArticle)) throw error;
     return null;
   }
-  // Both callers pick `role: artifact ? 'assistant' : 'user'`, which is only sound because the
+  // `readRows` picks `artifact ? 'assistant' : 'user'`, which is only sound because the
   // two markers are mutually exclusive in the measured DOM: `attachmentMarkers` claims a row
   // only through the user-exclusive `action-bar-edit`, while `artifactMarkers` requires the row
   // to carry the assistant's `.standard-markdown`. Nothing enforced that, so a row carrying both
@@ -1035,125 +1035,152 @@ export async function extract(root: ParentNode = document, options: WalkOptions 
   };
 }
 
-/**
- * One-shot read of every turn currently in `root` (fixtures, or a live page with no scroll
- * container). Document order is the conversation order because a turn is either a user bubble
- * or an assistant prose container and the two are disjoint. Fails loud if a turn yielded no
- * content — a silently dropped turn is worse than a visible error (AGENTS.md #4).
- *
- * Rows, not turn nodes, are the unit — the same shape `record()` uses on the walk, and for the
- * same two measured reasons. A row may hold SEVERAL turn nodes (live 2026-07-25: one row of 56
- * held four `.standard-markdown` blocks, all one assistant turn), which are joined rather than
- * exported as separate messages. And a row may hold NONE: an attachment-only user turn renders
- * no `user-message` node at all, its files sitting in the row beside the action bar. Enumerating
- * turn nodes alone dropped that turn with no error whatsoever — such a row contributes no node,
- * so a completeness check counting nodes cannot see it is missing (AGENTS.md #4). A row claimed
- * by nothing is now counted as unreadable here too. Only the counting is shared with the walk,
- * not the wording: `buildMessages` can tell a rendered-but-unreadable row from one that never
- * rendered and says so, while this path has no walk to blame and keeps the one generic message.
- *
- * This path is not fixtures-only: `collectVirtualizedTurns` falls back to it live whenever
- * there is no scroll container or it has zero height (a background tab), which is why it has to
- * meet the same measured row shapes the walk does — and why the row scan carries the same
- * measured scope limit `record()` documents: on 2026-08-01, a full walk of one settled
- * conversation rendered 28 user rows, 27 with no measured attachment shape, and neither tile
- * query matched any of those 27 rows. See docs/live-dom-verification.md → Claude → 2026-08-01.
- */
-interface SnapshotEntry {
+/** What one conversation row says, as rendered at the moment it was read. */
+interface RowRead<K> {
+  /** The row's identity under the caller's `keyOf`, or null for a turn node that has none. */
+  key: K | null;
   role: Role;
-  parts: string[];
-  claimed: boolean;
-  /** Artifact metadata must be attached to a corresponding assistant turn. */
-  requiresTurn?: boolean;
+  /** Out-of-turn markers, then the text of every turn node. Empty when nothing was readable. */
+  content: string;
+  /** False when only markers claimed the row, so no turn node backs `role`. */
+  hasTurn: boolean;
+  /** Every turn node was an extended-thinking block: the answer had not rendered yet. */
+  thinkingOnly: boolean;
 }
 
-function readSnapshot(root: ParentNode): Message[] {
+/**
+ * Read every conversation row currently rendered in `root`, in document order. The walk and the
+ * one-shot snapshot both read through here, so the rules for reading a row live in one place.
+ * What the callers keep is what differs between them: how a row is identified (`keyOf`) and how
+ * completeness is judged.
+ *
+ * Rows, not turn nodes, are the unit, because a row may hold SEVERAL turn nodes (live
+ * 2026-07-25: one row of 56 held four `.standard-markdown` blocks, all one assistant turn) or
+ * NONE (an attachment-only user turn renders no `user-message` node at all). A row claimed by
+ * neither a turn node nor a marker is not returned; deciding whether that is a failure is the
+ * caller's job. A turn node whose nearest row has no key, or that has no row, is returned on its
+ * own with a null key.
+ *
+ * Attachments and artifact cards live OUTSIDE the turn node, so they are read off the row, and
+ * off rows a turn node also claims: a MIXED turn (text plus a file) renders both, and skipping it
+ * would export the text and say nothing about the file (AGENTS.md #4). Scanning claimed rows
+ * cannot mislabel an image pasted into the turn body as a file: live 2026-07-29, across four
+ * mixed turns and one attachment-only turn (files attached AND an image pasted, txt/pdf/png),
+ * `imgsInsideUserMessage` was **0 every time**. That probe had no plain user row, but a full walk
+ * on 2026-08-01 measured 27 of them and neither tile query matched any
+ * (docs/live-dom-verification.md → Claude → 2026-08-01). Recognition is deliberately narrow, see
+ * `attachmentMarkers` and `artifactMarkers`: an unmeasured row shape stays unclaimed.
+ *
+ * Markers go FIRST because the tile precedes the text body in document order (measured on row 0:
+ * neither contains the other, tile first). They are taken at most ONCE per key, so two row
+ * elements sharing a `data-index` cannot yield a duplicated `[File: x]`. Whether Claude's
+ * recycling virtualizer ever renders that state is unmeasured; their turn nodes are joined,
+ * because no measurement says what such a pair would contain (AGENTS.md #5).
+ */
+function readRows<K>(root: ParentNode, keyOf: (row: Element) => K | null): RowRead<K>[] {
   // Rows and turns in ONE query, so the DOM's own document order interleaves them and no
-  // position comparison is needed to place an attachment-only row among the turns. A row is
-  // returned before the nodes inside it, which is also the order the markers must take: the
-  // tile precedes the text body (measured on row 0 — neither contains the other, tile first).
+  // position comparison is needed to place an attachment-only row among the turns.
   const all = Array.from(root.querySelectorAll(`${selectors.turnRow}, ${selectors.turn}`));
   const rows = new Set(root.querySelectorAll(selectors.turnRow));
   // Filtered BEFORE anything is accumulated: a dropped thinking block is not a turn that could
   // not be read, and counting it as one would fail every export of a conversation with a block
   // expanded.
-  const kept = new Set(dropThinkingBlocks(all.filter((el) => !rows.has(el))));
+  // An element can match both queries only if Claude moves `data-index` onto the turn node, which
+  // no measurement shows. It is then read as both, because reading it as a row alone would drop
+  // its text without an error (AGENTS.md #4).
+  const kept = new Set(dropThinkingBlocks(all.filter((el) => !rows.has(el) || el.matches(selectors.turn))));
 
-  const entries: SnapshotEntry[] = [];
-  const byRow = new Map<Element, (typeof entries)[number]>();
-  // Rows that carried no markers. Whether one is a failure is only knowable after the whole
-  // scan: a row is visited BEFORE the turn nodes inside it, so an ordinary prose row looks
-  // exactly like an unreadable one at the moment it is reached.
-  const markerlessRows: Element[] = [];
+  interface Draft {
+    key: K | null;
+    markers: string[];
+    /** The role the markers imply. A turn node's own role always outranks it. */
+    markerRole: Role;
+    turns: Element[];
+  }
+  const drafts: Draft[] = [];
+  const byKey = new Map<K, Draft>();
+  const draftFor = (key: K | null): Draft => {
+    const existing = key === null ? undefined : byKey.get(key);
+    if (existing) return existing;
+    const draft: Draft = { key, markers: [], markerRole: 'user', turns: [] };
+    drafts.push(draft);
+    if (key !== null) byKey.set(key, draft);
+    return draft;
+  };
 
   for (const el of all) {
-    // Membership decides what each element is, rather than re-testing the selectors: a turn
-    // node the thinking filter dropped is in neither set, so it falls through to be ignored —
-    // not mistaken for a row and counted as unreadable.
+    // Membership decides what each element is: a turn node the thinking filter dropped is not in
+    // `kept`, so it is ignored, not read as an answer.
+    const rowKey = rows.has(el) ? keyOf(el) : null;
+    if (rowKey !== null) {
+      // Read before the once-per-key guard: a malformed card on a second row sharing the key is
+      // still a visible selector failure, never one to skip because an earlier row was fine.
+      const read = readRowMarkers(el);
+      const markers = [read?.artifact, read?.files].filter((marker): marker is string => Boolean(marker));
+      if (markers.length > 0) {
+        const draft = draftFor(rowKey);
+        if (draft.markers.length === 0) {
+          draft.markers = markers;
+          draft.markerRole = read?.artifact ? 'assistant' : 'user';
+        }
+      }
+    }
     if (kept.has(el)) {
       const row = el.closest(selectors.turnRow);
-      const existing = row ? byRow.get(row) : undefined;
-      if (existing) {
-        // A turn node settles the role of a row the marker scan attributed to the user, which
-        // is how `record()` orders the two as well — there the markers are applied after the
-        // turn grouping, so they never override a role read from a node.
-        if (!existing.claimed) existing.role = roleOf(el);
-        existing.claimed = true;
-        existing.parts.push(readTurn(el));
-        continue;
-      }
-      const entry = { role: roleOf(el), parts: [readTurn(el)], claimed: true };
-      entries.push(entry);
-      // A node with no row ancestor keeps its own entry, exactly as it does today.
-      if (row) byRow.set(row, entry);
-      continue;
-    }
-    if (!rows.has(el)) continue;
-    // Attachments and artifact cards live OUTSIDE the turn node, so they are read off the row.
-    // Artifact cards are assistant-owned in the measured shape and must have a corresponding
-    // `.standard-markdown` turn; a malformed card is rejected rather than given invented text.
-    const markers = readRowMarkers(el);
-    const artifact = markers?.artifact ?? '';
-    const files = markers?.files ?? '';
-    if (artifact || files) {
-      const entry: SnapshotEntry = {
-        role: artifact ? 'assistant' : 'user',
-        parts: [artifact, files].filter(Boolean),
-        claimed: false,
-        requiresTurn: Boolean(artifact),
-      };
-      entries.push(entry);
-      byRow.set(el, entry);
-    } else if (el.querySelector(selectors.messageArticle)) {
-      // Only a row that looks like a conversation row may FAIL the export. `data-index` is a
-      // generic virtualizer attribute, not a message-list marker, and on the live fallback
-      // `root` is the whole document — so without this gate one stray indexed element anywhere
-      // on the page (a sidebar, a menu, any other virtualized widget) would abort an otherwise
-      // working export. The walk is not exposed the same way: a stray index only reaches
-      // `seenRowIndices`, which selects error wording, and `declaredRowTotal` already reads
-      // `messageArticle` and so ignores it.
-      //
-      // Gating the FAILURE and not the marker scan is deliberate: an over-narrow gate here can
-      // only lose a loud error, never invent content, and `messageArticle` was measured on
-      // every indexed row — 112/112 across four conversations, explicitly including the
-      // attachment-only row that has no `user-message` node, which is the shape this check
-      // exists to catch (docs/live-dom-verification.md → Claude → 2026-07-25).
-      markerlessRows.push(el);
+      draftFor(row && keyOf(row)).turns.push(el);
     }
   }
 
-  const messages: Message[] = [];
-  // A row nothing ever claimed — no turn node, no readable tile — is a position this adapter
-  // could not read. It has to fail the export rather than go missing from it (AGENTS.md #4).
-  let dropped = markerlessRows.filter((row) => !byRow.has(row)).length;
-  for (const entry of entries) {
-    const content = entry.parts
+  return drafts.map(({ key, markers, markerRole, turns }) => ({
+    key,
+    role: turns.length > 0 ? roleOf(turns[0]) : markerRole,
+    content: [...markers, ...turns.map(readTurn)]
       .map((part) => part.trim())
       .filter(Boolean)
-      .join('\n\n');
-    if (content) messages.push({ role: entry.role, content });
+      .join('\n\n'),
+    hasTurn: turns.length > 0,
+    thinkingOnly: turns.length > 0 && turns.every(isThinkingBlock),
+  }));
+}
+
+/**
+ * One-shot read of every turn currently in `root` (fixtures, or a live page with no scroll
+ * container). Fails loud if a turn yielded no content, because a silently dropped turn is worse
+ * than a visible error (AGENTS.md #4).
+ *
+ * A conversation row claimed by nothing counts as unreadable here: an attachment-only turn whose
+ * tile has no name contributes no turn node, so a check counting nodes cannot see it is missing. Unlike
+ * `buildMessages`, this path has no walk to blame and keeps the one generic message.
+ *
+ * This path is not fixtures-only: `collectVirtualizedTurns` falls back to it live whenever
+ * there is no scroll container or it has zero height (a background tab).
+ */
+function readSnapshot(root: ParentNode): Message[] {
+  const reads = readRows(root, (row) => row);
+  const claimed = new Set(reads.map((read) => read.key));
+
+  // Only a row that looks like a conversation row may FAIL the export. `data-index` is a generic
+  // virtualizer attribute, not a message-list marker, and on the live fallback `root` is the
+  // whole document, so without this gate one stray indexed element anywhere on the page (a
+  // sidebar, a menu, any other virtualized widget) would abort an otherwise working export. The
+  // walk is not exposed the same way: a stray index only reaches `seenRowIndices`, which selects
+  // error wording, and `declaredRowTotal` already reads `messageArticle` and so ignores it.
+  //
+  // Gating the FAILURE and not the marker scan is deliberate: an over-narrow gate here can only
+  // lose a loud error, never invent content, and `messageArticle` was measured on every indexed
+  // row (112/112 across four conversations), explicitly including the attachment-only row that
+  // has no `user-message` node, which is the shape this check exists to catch
+  // (docs/live-dom-verification.md → Claude → 2026-07-25).
+  let dropped = Array.from(root.querySelectorAll(selectors.turnRow)).filter(
+    (row) => !claimed.has(row) && row.querySelector(selectors.messageArticle),
+  ).length;
+
+  const messages: Message[] = [];
+  for (const { role, content, hasTurn } of reads) {
+    if (content) messages.push({ role, content });
     else dropped++;
-    if (entry.requiresTurn && !entry.claimed) dropped++;
+    // An artifact card must have a corresponding assistant turn node.
+    if (role === 'assistant' && !hasTurn) dropped++;
   }
 
   if (messages.length > 0 && dropped > 0) {
@@ -1233,104 +1260,17 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
       if (total !== null && (declaredTotal === null || total < declaredTotal)) declaredTotal = total;
     }
 
-    // Group this round's sightings by row FIRST, so several turn nodes inside one row are
-    // joined rather than fighting each other. Dedupe across rounds happens after: same row
-    // seen again → keep whichever round rendered more of it. Collapsing both steps into one
-    // map would make a second node in a row look like a re-sighting of the first and drop it
-    // silently (AGENTS.md #4). This is not a defensive hypothetical: a 56-row conversation
-    // measured live 2026-07-25 held a row with FOUR `.standard-markdown` blocks, all of them
-    // one assistant turn's content.
-    const round = new Map<number, { role: Role; parts: string[]; thinkingOnly: boolean }>();
-    for (const el of dropThinkingBlocks(Array.from(doc.querySelectorAll(selectors.turn)))) {
-      const index = rowIndex(el.closest(selectors.turnRow));
-      if (!Number.isInteger(index)) {
+    // Each round reads whole rows FIRST, joining several turn nodes inside one row, and dedupes
+    // across rounds after: same row seen again → keep whichever round rendered more of it.
+    // Collapsing both steps into one map would make a second node in a row look like a
+    // re-sighting of the first and drop it silently (AGENTS.md #4).
+    for (const { key: index, role, content, thinkingOnly } of readRows(doc, numericRowIndex)) {
+      if (index === null) {
         // No stable key to dedupe this turn across windows, so it can never be collected
         // reliably. Flag it and fail loud rather than silently omit it (AGENTS.md #4).
         sawUnindexedTurn = true;
         continue;
       }
-      // A block survives the filter either because it is the answer, or because it is a
-      // thinking block with no answer beside it yet. Only the second kind is provisional, so
-      // one non-thinking node anywhere in the row settles it.
-      if (!isThinkingBlock(el)) {
-        const claimed = round.get(index);
-        if (claimed) claimed.thinkingOnly = false;
-      }
-      const existing = round.get(index);
-      if (existing) existing.parts.push(readTurn(el));
-      else
-        round.set(index, {
-          role: roleOf(el),
-          parts: [readTurn(el)],
-          thinkingOnly: isThinkingBlock(el),
-        });
-    }
-
-    // Attachments live OUTSIDE the turn node — the tiles sit in the row beside the action bar
-    // — so they are read off the row rather than the turn, in both of the shapes a row can
-    // take:
-    //
-    //   - A turn holding ONLY attachments renders no `user-message` node at all (verified live
-    //     2026-07-25 on row 50 of a 56-row conversation). Left alone, that row is a position no
-    //     turn claims, so `buildMessages` reports it as unreadable and the WHOLE conversation
-    //     fails to export.
-    //   - A MIXED turn (text plus a file) renders both. This scan used to skip any row the turn
-    //     query had already claimed, so the export carried the text and said nothing about the
-    //     file — a silent omission rather than a loud failure (AGENTS.md #4).
-    //
-    // Scanning claimed rows is safe against the worry that BLOCKED it, and that much was
-    // measured rather than assumed: a row-level query might sweep up a pasted image inside the
-    // turn body and mislabel it as a file. Live 2026-07-29, across four mixed turns and one
-    // attachment-only turn (files attached AND an image pasted, txt/pdf/png),
-    // `imgsInsideUserMessage` was **0 every time** — every tile is a sibling subtree earlier in
-    // the row, never inside `user-message`.
-    //
-    // What that evidence does NOT cover, stated plainly because the numbers above are easy to
-    // over-read: the 2026-07-29 probe had no plain user row. A full walk on 2026-08-01 measured
-    // 27 user rows with no measured attachment shape; neither `button > img[alt]` nor
-    // `[data-testid="file-thumbnail"] h3` matched any of them. The broad image selector is
-    // therefore retained, with the result recorded in docs/live-dom-verification.md rather than
-    // narrowed on an unmeasured guess.
-    //
-    // Markers go FIRST for the same reason: the tile precedes the text body in document order
-    // (measured on row 0 — neither contains the other, tile first).
-    //
-    // Deliberately narrow: `attachmentMarkers` claims a row only if it carries named tiles AND
-    // the user-exclusive edit control. A row failing either test is left unclaimed and still
-    // fails loud — this recognizes the shapes that were measured rather than guessing at every
-    // row the turn query happens to miss.
-    //
-    // Applied at most ONCE per index per round. This loop iterates row ELEMENTS, so two rows
-    // carrying the same `data-index` in one round would each unshift the markers onto the same
-    // accumulated turn and yield a duplicated `[File: x]`. Whether Claude's recycling
-    // virtualizer ever renders that state is unmeasured; the guard is cheap, and skipping the
-    // second row is the only behaviour that cannot invent content. It covers the MARKERS only —
-    // the turn-node grouping above joins duplicate-index rows as well, which is left alone
-    // because no measurement says what such a pair would contain (AGENTS.md #5).
-    const markedIndices = new Set<number>();
-    for (const row of Array.from(doc.querySelectorAll(selectors.turnRow))) {
-      const index = rowIndex(row);
-      if (!Number.isInteger(index)) continue;
-      // Validate every matched card before the duplicate-index guard. A second recycled row
-      // with malformed metadata is still a visible selector failure, never a reason to skip
-      // validation because an earlier row shared its index.
-      const rowMarkers = readRowMarkers(row);
-      if (!rowMarkers) continue;
-      const { artifact, files } = rowMarkers;
-      if (!artifact && !files) continue;
-      if (markedIndices.has(index)) continue;
-      markedIndices.add(index);
-      const claimed = round.get(index);
-      const markers = [artifact, files].filter(Boolean);
-      if (claimed) claimed.parts.unshift(...markers);
-      else round.set(index, { role: artifact ? 'assistant' : 'user', parts: markers, thinkingOnly: false });
-    }
-
-    for (const [index, { role, parts, thinkingOnly }] of round) {
-      const content = parts
-        .map((part) => part.trim())
-        .filter(Boolean)
-        .join('\n\n');
       const seen = turns.get(index);
       if (!seen) {
         turns.set(index, { role, content, thinkingOnly });
@@ -1519,6 +1459,12 @@ function rowIndex(row: Element | null): number {
   return raw === null || raw === undefined ? Number.NaN : Number.parseInt(raw, 10);
 }
 
+/** `rowIndex` as a `readRows` key: a row without a usable index has no position to key by. */
+function numericRowIndex(row: Element): number | null {
+  const index = rowIndex(row);
+  return Number.isInteger(index) ? index : null;
+}
+
 /**
  * The total row count this row declares for the whole conversation, or null when it declares
  * none. Every live row carried one (verified 2026-07-25 across 112 rows in four
@@ -1683,7 +1629,7 @@ function readUserContent(el: Element): string {
   // of `<img>` inside `user-message` was **0 every time**; every tile sits outside this node,
   // as a sibling subtree earlier in the row. So the mixed-turn layout is no longer unknown, and
   // the worry that a row-level scan would sweep up a pasted image inside the turn body is
-  // disproved — which is what let the row scan in `record()` start covering claimed rows, so a
+  // disproved — which is what let the row scan in `readRows` start covering claimed rows, so a
   // mixed turn now reports its file too. See docs/live-dom-verification.md → Claude → 2026-07-29.
   //
   // Kept anyway: it costs nothing, and it is the safe direction if Claude ever does render an
@@ -1792,8 +1738,7 @@ function attachmentMarkers(row: Element): string {
 
 /**
  * `nodes` minus the extended-thinking blocks — a turn node is dropped when it sits under a
- * `thinkingContainer` AND its row also holds a node that does not. Applied wherever turn nodes
- * are enumerated, so the walk and the one-shot snapshot cannot drift apart.
+ * `thinkingContainer` AND its row also holds a node that does not.
  *
  * The row condition is not defensive padding. Dropping every thinking block unconditionally
  * would leave a row whose only rendered node is one — a turn caught while it is still
