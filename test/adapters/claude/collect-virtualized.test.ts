@@ -108,6 +108,8 @@ interface Turn {
   noTextUntilRound?: number;
   /** The row exists but renders nothing at all, marker included, for the first N record() rounds. */
   bareUntilRound?: number;
+  /** Stays rendered at every scroll position, as the row being written does live (2026-08-09). */
+  alwaysRendered?: boolean;
   /** A measured assistant artifact card outside `.standard-markdown`. */
   artifact?: { title: string; kind: string };
 }
@@ -178,6 +180,7 @@ function makeWindowedDoc({
   };
 
   const intersects = (i: number): boolean => {
+    if (turns[i].alwaysRendered) return true;
     const t = i * TURN_H;
     return t < container.scrollTop + container.clientHeight && t + TURN_H > container.scrollTop;
   };
@@ -751,13 +754,17 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     afterEach(() => vi.useRealTimers());
 
     /** Runs the walk on fake time; `onBottom` fires once, when the downward pass arrives. */
-    const longChat = (onBottom: (last: Turn, container: { scrollHeight: number }) => void) => {
+    const longChat = (
+      onBottom: (last: Turn, container: { scrollHeight: number }) => void,
+      { count = 500, firstHeight, alwaysRendered }: { count?: number; firstHeight?: number; alwaysRendered?: boolean } = {},
+    ) => {
       vi.useFakeTimers();
-      const turns = alternating(500);
-      const last = (turns[499] = { ...turns[499], streamNeverSettles: true });
+      const turns = alternating(count);
+      const last = (turns[count - 1] = { ...turns[count - 1], streamNeverSettles: true, alwaysRendered });
       const doc = makeWindowedDoc({ turns, clientHeight: 250 });
-      const container = doc.querySelector(selectors.scrollContainer) as HTMLElement;
-      expect(container.scrollHeight / (container.clientHeight / 2)).toBe(400);
+      const container = doc.querySelector(selectors.scrollContainer) as unknown as { -readonly [K in keyof HTMLElement]: HTMLElement[K] };
+      expect(container.scrollHeight / (container.clientHeight / 2)).toBeGreaterThanOrEqual(400);
+      if (firstHeight) container.scrollHeight = firstHeight;
       let sawTop = false;
       const watch = setInterval(() => {
         if (container.scrollTop === 0) sawTop = true;
@@ -784,16 +791,44 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       await read;
     });
 
-    it('still fails about 60 s after the bottom when the answer never finishes', async () => {
+    // 225 px a round outruns the 125 px step, so the walk never comes near the bottom again (#204).
+    it.each([
+      ['keeps its height', 0],
+      ['grows faster than the walk scrolls', 225],
+    ])('still fails about 60 s after the bottom when the answer never finishes and %s', async (_case, growth) => {
       let arrived = 0;
       let failed = 0;
-      const reading = longChat(() => (arrived = Date.now()));
+      const reading = longChat(
+        (_last, container) => {
+          arrived = Date.now();
+          const grow = setInterval(() => (container.scrollHeight += growth), 150);
+          setTimeout(() => clearInterval(grow), 400_000);
+        },
+        { alwaysRendered: true },
+      );
       reading.catch(() => (failed = Date.now()));
       const failure = expect(reading).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
       await vi.runAllTimersAsync();
       await failure;
       expect(arrived).toBeGreaterThan(0);
       expect(Math.abs(failed - arrived - 60_000)).toBeLessThan(1000);
+    });
+
+    // The rest of the list takes 480 more rounds, which the 400-round wait must not pay for.
+    it.each([
+      ['a finished answer', 0],
+      ['an answer that finishes 10 s later', 10_000],
+    ])('exports a list whose height is corrected at the bottom, with %s', async (_case, finishAfter) => {
+      const reading = longChat(
+        (last, container) => {
+          container.scrollHeight = 700 * TURN_H;
+          setTimeout(() => (last.streamNeverSettles = false), finishAfter);
+        },
+        { count: 700, firstHeight: 100 * TURN_H, alwaysRendered: true },
+      );
+      const read = expect(reading).resolves.toHaveLength(700);
+      await vi.runAllTimersAsync();
+      await read;
     });
   });
 

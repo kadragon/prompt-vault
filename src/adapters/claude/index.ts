@@ -1397,7 +1397,7 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
         c.scrollTop = Math.min(c.scrollTop + stepPx, c.scrollHeight);
       },
       stepPx,
-      requiresStreamCompletion: true,
+      isAnswerRunning: () => streamState(doc) === 'streaming',
     });
     if (!reachedBottom) {
       throw new ExtractionError(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
@@ -1426,10 +1426,12 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
  * each round so a list that grows as it hydrates is not cut short, while a stuck loop
  * still terminates.
  *
- * With `requiresStreamCompletion`, rounds near the bottom are waiting, not scrolling, and have
+ * With `isAnswerRunning`, rounds near the bottom are waiting, not scrolling, and have
  * their own bound: on a long list the scrolling alone would use up a shared one. "Near" is one
  * step, not exactly at the bottom, because an answer being written can grow on every round and
- * so keep the walk just short of the end.
+ * so keep the walk just short of the end. An answer that grows by more than a step per round leaves
+ * the walk further behind, so once the bottom was reached, every round with a running answer waits.
+ * Without one, a list that turns out taller is scrolled as before.
  *
  * Deliberately NOT ended early on the declared row total, even though `collectVirtualizedTurns`
  * now reads one — "every position is filled" is not "every turn is finished". The bottom pass
@@ -1446,7 +1448,8 @@ async function walk(
     atEnd: (c: HTMLElement) => boolean;
     step: (c: HTMLElement) => void;
     stepPx: number;
-    requiresStreamCompletion?: boolean;
+    /** Whether the newest answer is still being written. Given only for the pass that waits for it. */
+    isAnswerRunning?: () => boolean;
     /**
      * Wait a round in place, without spending either bound. It must end by itself, as
      * `rowMountWatch` does.
@@ -1457,6 +1460,7 @@ async function walk(
   let atEndHits = 0;
   let scrollSteps = 0;
   let waitRounds = 0;
+  let reachedBottom = false;
   for (;;) {
     record();
     while (motion.holdAt?.(container)) {
@@ -1470,12 +1474,13 @@ async function walk(
       atEndHits = 0;
     }
     const belowViewport = container.scrollHeight - container.clientHeight - container.scrollTop;
-    if (motion.requiresStreamCompletion && belowViewport <= motion.stepPx) {
+    if (belowViewport <= motion.stepPx) reachedBottom = true;
+    if (motion.isAnswerRunning && (belowViewport <= motion.stepPx || (reachedBottom && motion.isAnswerRunning()))) {
       if (waitRounds++ >= (maxSteps ?? STREAM_SETTLE_MAX_STEPS)) return false;
     } else {
       const geometryCap = Math.ceil(container.scrollHeight / motion.stepPx) + END_SETTLE_ROUNDS + 5;
       // The floor leaves a short list room to scroll again when growth moves its end away.
-      const cap = maxSteps ?? (motion.requiresStreamCompletion ? Math.max(geometryCap, STREAM_SETTLE_MAX_STEPS) : geometryCap);
+      const cap = maxSteps ?? (motion.isAnswerRunning ? Math.max(geometryCap, STREAM_SETTLE_MAX_STEPS) : geometryCap);
       if (scrollSteps >= cap || scrollSteps >= WALK_ABSOLUTE_MAX_STEPS) return false;
       scrollSteps++;
     }
