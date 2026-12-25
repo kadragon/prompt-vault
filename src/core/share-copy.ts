@@ -283,8 +283,8 @@ const WHITESPACE = /^\s$/;
 // the reader `김 철수` all the same. A backtick run may come before the `*` run and, only
 // when that `*` run is not empty, after it as well: two runs that could meet would let a
 // failed match try every split of a long backtick run.
-// An emphasis guard is invisible too, and sits beside a `*` run or between two.
-const TERM_GAP_SIDE = `\`*(\\*{0,3})(?:${EMPHASIS_GUARD}\\*{0,3})?(?:(?<=\\*)\`+)?`;
+// Emphasis guards are invisible too: one may sit beside a `*` run, and one on each side of it.
+const TERM_GAP_SIDE = `\`*(\\*{0,3})(?:${EMPHASIS_GUARD}\\*{0,3})*(?:(?<=\\*)\`+)?`;
 const TERM_WORD_GAP = `${TERM_GAP_SIDE}\\s+${TERM_GAP_SIDE}`;
 // The four i letters match one another per character: whole-term casing alone cannot reach a
 // mixed form like `Işık` from `ışık` or `IŞIK`, and a Turkish name is often written that way.
@@ -299,9 +299,7 @@ function termSpans(content: string, pattern: RegExp): Span[] {
   const spans: Span[] = [];
   // A guard is not page text: a term like `-` must not match in one and break it open. A word
   // gap may still swallow a whole one.
-  const guards = emphasisGuardOffsets(content);
-  const inGuard = (offset: number): boolean =>
-    guards.some((at) => at <= offset && offset < at + EMPHASIS_GUARD.length);
+  const inGuard = new Set(emphasisGuardOffsets(content).flatMap((at) => Array.from(EMPHASIS_GUARD, (_, i) => at + i)));
   pattern.lastIndex = 0;
   for (let match = pattern.exec(content); match; match = pattern.exec(content)) {
     // Only the gap's own `*` are delimiters: a `*` the term spells (`int* p` in code) is text.
@@ -311,7 +309,7 @@ function termSpans(content: string, pattern: RegExp): Span[] {
       if (match[g + 1]) gapStars.push([match.indices![g + 1]![0], match[g + 1].length]);
     }
     const end = match.index + match[0].length;
-    if (!inGuard(match.index) && !inGuard(end - 1)) spans.push({ start: match.index, end, token: TOKEN.term, gapStars });
+    if (!inGuard.has(match.index) && !inGuard.has(end - 1)) spans.push({ start: match.index, end, token: TOKEN.term, gapStars });
     // Step one code point, not one code unit: under the `u` flag a lastIndex inside a
     // surrogate pair snaps back to the pair's start, so `+ 1` on a match that starts with an
     // emoji or `𠮷` would rematch the same spot forever.

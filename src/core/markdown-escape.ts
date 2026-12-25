@@ -72,11 +72,28 @@ function isBoundary(ch: string): boolean {
 
 // Escapes, code (inline or fenced) and unpaired backtick runs are consumed whole, so a page's
 // own `<!-- -->` stays: it is either escaped or inside code.
-const GUARD_SCAN = /\\[\s\S]|(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|`+|<!-- -->/g;
+const TOKEN_SCAN = /\\[\s\S]|(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|`+|<!-- -->|\*+/g;
 
 /** Where each EMPHASIS_GUARD starts, for a reader that must not take one for page text. */
 export function emphasisGuardOffsets(markdown: string): number[] {
-  return [...markdown.matchAll(GUARD_SCAN)].filter(([match]) => match === EMPHASIS_GUARD).map((m) => m.index);
+  return [...markdown.matchAll(TOKEN_SCAN)].filter(([match]) => match === EMPHASIS_GUARD).map((m) => m.index);
+}
+
+/**
+ * Every `*` run a parser reads as a delimiter: not an escaped `*`, and not one inside code.
+ * `twoWay` marks a run that may both open and close: no space beside it, and not punctuation on
+ * one side only. A symbol counts as either, since CommonMark versions disagree on it.
+ */
+export function delimiterRuns(markdown: string): Array<{ twoWay: boolean }> {
+  return [...markdown.matchAll(TOKEN_SCAN)]
+    .filter(([token]) => token[0] === '*')
+    .map(({ 0: run, index }) => {
+      const end = index + run.length;
+      const left = [...markdown.slice(Math.max(0, index - 2), index)].at(-1) ?? ' ';
+      const right = [...markdown.slice(end, end + 2)][0] ?? ' ';
+      const oneSided = (isPunctuation(left) && !isEdge(right)) || (isPunctuation(right) && !isEdge(left));
+      return { twoWay: !isWhitespace(left) && !isWhitespace(right) && !oneSided };
+    });
 }
 
 /**

@@ -193,6 +193,15 @@ describe('htmlToMarkdown', () => {
       );
       // A space before the second one already keeps it from closing anything.
       expect(md('<p><em><strong>“가”</strong>와 <strong>“나”</strong></em></p>')).toBe('***“가”**<!-- -->와 **“나”***');
+      // A `*` in code is no delimiter.
+      expect(md('<p><em><strong>Note:</strong><code>a*b</code></em></p>')).toBe('***Note:**`a*b`*');
+    });
+
+    it('writes one pair of delimiters for emphasis nested in its own kind', () => {
+      expect(md('<p><em>:</em><em><em>)</em>.</em></p>')).toBe('*:*<!-- -->*).*');
+      expect(md('<p><strong>a<em>b<b>c</b></em></strong></p>')).toBe('**a*bc***');
+      // An outer element that wraps blocks writes no delimiters itself, so the inner one must.
+      expect(md('<ul><li><strong><p><strong>a</strong></p></strong></li></ul>')).toBe('- **a**');
     });
 
     it('separates touching runs unless a parser already splits them where they met', () => {

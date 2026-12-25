@@ -11,7 +11,7 @@
 // (AGENTS.md #3) bans the alternative — one adapter importing another's module. Nothing
 // here may reference a provider-specific selector, class, or attribute.
 
-import { EMPHASIS_GUARD, escapeMarkdownText, needsEmphasisGuard } from './markdown-escape';
+import { delimiterRuns, EMPHASIS_GUARD, escapeMarkdownText, needsEmphasisGuard } from './markdown-escape';
 
 /** Serialize a prose *container* — its block children become the Markdown blocks. */
 export function htmlToMarkdown(root: Element): string {
@@ -324,14 +324,15 @@ function asLanguageToken(raw: string): string {
  * Serialize inline content. `inTable` says the result becomes one GFM table cell,
  * which changes how a code body is escaped — see `escapeCellPipes`.
  */
-function serializeInline(el: Element, inTable = false): string {
-  return serializeInlineNodes(Array.from(el.childNodes), inTable);
+// `within` holds the emphasis delimiters already open around these nodes (see emphasis).
+function serializeInline(el: Element, inTable = false, within: readonly string[] = []): string {
+  return serializeInlineNodes(Array.from(el.childNodes), inTable, within);
 }
 
 // Serialize an explicit list of sibling nodes as inline flow. Split out from
 // serializeInline so a list item can serialize a subset of its children (the
 // inline run between block segments) without re-wrapping them in an element.
-function serializeInlineNodes(nodes: Node[], inTable = false): string {
+function serializeInlineNodes(nodes: Node[], inTable = false, within: readonly string[] = []): string {
   const flat = flattenWrappers(nodes);
   let out = '';
   // Body of a code span that has been read but not yet emitted. Two code spans with
@@ -382,7 +383,7 @@ function serializeInlineNodes(nodes: Node[], inTable = false): string {
       codeBody = (codeBody ?? '') + (child.textContent ?? '');
       continue;
     }
-    const chunk = serializeInlineElement(child, inTable);
+    const chunk = serializeInlineElement(child, inTable, within);
     // An element that renders to nothing (an empty `<strong>`) is transparent: it
     // neither emits anything nor separates two code spans that surround it.
     if (chunk === '') continue;
@@ -469,8 +470,12 @@ function lastVisibleChar(nodes: Node[], from: number): string {
 // stay inside the delimiters (`** x**` is not emphasis), but it is still a word gap on the
 // page: `<em>김</em><strong> 철수</strong>` reads `김 철수`, so the space moves outside,
 // `*김* **철수**`, instead of vanishing into `*김***철수**`.
-function emphasis(el: Element, delimiter: string, inTable: boolean): string {
-  const raw = serializeInline(el, inTable);
+//
+// `<em>` inside `<em>` shows the reader nothing more, and `**` for the pair would read as bold,
+// so the inner one adds no delimiters.
+function emphasis(el: Element, delimiter: string, inTable: boolean, within: readonly string[]): string {
+  if (within.includes(delimiter)) return serializeInline(el, inTable, within);
+  const raw = serializeInline(el, inTable, [...within, delimiter]);
   const body = raw.trim();
   // A body of whitespace alone (`김<strong> </strong>철수`) is still the word gap.
   if (!body) return raw === '' ? '' : ' ';
@@ -479,24 +484,21 @@ function emphasis(el: Element, delimiter: string, inTable: boolean): string {
   // `***“가”**<!-- -->와<!-- -->**“나”***`: once the first inner run closes, the opener of a
   // second can close too, and would pair with what is left of the shared opening run. Splitting
   // that run leaves lengths CommonMark's rule of 3 refuses to pair (`*` with `**`). Only a run
-  // past the first inner pair with no space on either side can do that; where it is a closer,
-  // or a `*` in code, the split is needless and harmless.
-  const laterRuns = body.startsWith('*') ? [...body.matchAll(/(?<!\\)\*+/g)].slice(2) : [];
-  const split = laterRuns.some(({ 0: run, index }) => /^\S\*+[^\s*]/.test(body.slice(index - 1, index + run.length + 1)))
-    ? EMPHASIS_GUARD
-    : '';
+  // past the first inner pair that can both open and close does that.
+  const runs = body.startsWith('*') ? delimiterRuns(body) : [];
+  const split = runs.slice(2).some((run) => run.twoWay) ? EMPHASIS_GUARD : '';
   return `${before}${delimiter}${split}${body}${delimiter}${after}`;
 }
 
-function serializeInlineElement(el: Element, inTable = false): string {
+function serializeInlineElement(el: Element, inTable: boolean, within: readonly string[]): string {
   const tag = el.tagName.toLowerCase();
   switch (tag) {
     case 'strong':
     case 'b':
-      return emphasis(el, '**', inTable);
+      return emphasis(el, '**', inTable, within);
     case 'em':
     case 'i':
-      return emphasis(el, '*', inTable);
+      return emphasis(el, '*', inTable, within);
     // Unreachable in practice — `serializeInlineNodes` intercepts a `<code>` before
     // dispatching here, so it can merge a run of them. Kept so this switch stays the
     // single statement of which tags render markup of their own, which is the
@@ -511,7 +513,7 @@ function serializeInlineElement(el: Element, inTable = false): string {
       // destination-less `img` case escapes its alt. Unescaped it leaks whatever the
       // URL holds into the document: a `|` splits the table row the link sits in, and
       // a `[`/`]` or a backtick corrupts the markup around it.
-      const text = serializeInline(el, inTable).trim() || escapeMarkdownText(href);
+      const text = serializeInline(el, inTable, within).trim() || escapeMarkdownText(href);
       return href ? `[${text}](${linkDestination(href, inTable)})` : text;
     }
     case 'img': {
@@ -541,7 +543,7 @@ function serializeInlineElement(el: Element, inTable = false): string {
     // Inline wrappers (span, etc.) and block elements that slipped into inline
     // context: recurse so their text survives.
     default:
-      return serializeInline(el, inTable);
+      return serializeInline(el, inTable, within);
   }
 }
 

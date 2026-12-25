@@ -691,5 +691,8 @@ describe('emphasis guards in the share copy', () => {
     const between = prose('<p><em>홍</em><em><code> 길동</code></em></p>');
     expect(between).toBe('*홍*<!-- -->*` 길동`*');
     expect(share(between, { manualTerms: ['홍 길동'] })).not.toMatch(/홍|길동/);
+    const both = prose('<p>홍<strong><em><code> 길동</code></em>와<em>“나”</em></strong></p>');
+    expect(both).toBe('홍<!-- -->**<!-- -->*` 길동`*<!-- -->와<!-- -->*“나”***');
+    expect(share(both, { manualTerms: ['홍 길동'] })).not.toMatch(/홍|길동/);
   });
 });
