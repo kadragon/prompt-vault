@@ -309,7 +309,7 @@ export const ERR_CLAUDE_RECENTS_RETURN_TIMED_OUT = m('errClaudeRecentsReturnTime
 // Console-only: thrown solely by the post-batch return hook, which the bulk driver only logs.
 export const ERR_CLAUDE_NOT_RECENTS_PAGE = m('errClaudeNotRecentsPage');
 export const ERR_CLAUDE_NO_MESSAGES = m('errClaudeNoMessages');
-export const ERR_CLAUDE_CONVERSATION_CHANGED = m('errClaudeConversationChanged');
+export const ERR_CONVERSATION_CHANGED = m('errClaudeConversationChanged');
 export const ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT = m('errClaudeStreamingSettleTimedOut');
 export const ERR_CLAUDE_COMPLETION_MARKER_MISSING = m('errClaudeCompletionMarkerMissing');
 export const ERR_CLAUDE_TURN_INDEX_MISSING = m('errClaudeTurnIndexMissing');

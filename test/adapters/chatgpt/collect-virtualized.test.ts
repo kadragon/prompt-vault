@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { collectVirtualizedTurns } from '../../../src/adapters/chatgpt';
 import { selectors } from '../../../src/adapters/chatgpt/selectors';
 import { ExtractionError } from '../../../src/core/errors';
+import { ERR_CONVERSATION_CHANGED } from '../../../src/strings';
 
 // Model ChatGPT's *windowing* virtualization: only the turn nodes whose fixed-height
 // band intersects the current viewport `[scrollTop, scrollTop + clientHeight)` exist in
@@ -119,6 +120,30 @@ function makeWindowedDoc({
 const fast = { stepDelayMs: 0 };
 
 describe('collectVirtualizedTurns — windowed message list', () => {
+  it('rejects a partial export when navigation hides the mounted page during the walk', async () => {
+    const page = makeWindowedDoc({
+      turns: Array.from({ length: 20 }, (_, i) => ({ id: String(i), role: 'user', content: String(i) })),
+    });
+    const container = page.querySelector<HTMLElement>(selectors.scrollContainer)!;
+    const nextPage = {};
+    const doc = {
+      querySelector(sel: string) {
+        if (sel !== selectors.activePage) return null;
+        return container.clientHeight ? page : nextPage;
+      },
+    } as unknown as Document;
+    let hidden = false;
+    Object.defineProperty(container, 'clientHeight', {
+      get() {
+        if (container.scrollTop >= 500) hidden = true;
+        return hidden ? 0 : 250;
+      },
+    });
+    Object.defineProperty(container, 'scrollHeight', { get: () => (container.clientHeight ? 2000 : 0) });
+
+    await expect(collectVirtualizedTurns(doc, fast)).rejects.toThrow(ERR_CONVERSATION_CHANGED);
+  });
+
   it('accumulates every turn across the scroll even though only a few exist in the DOM at once', async () => {
     const turns: Turn[] = Array.from({ length: 20 }, (_, i) => ({
       id: `m${i}`,

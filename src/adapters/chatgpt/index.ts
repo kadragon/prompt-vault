@@ -11,6 +11,7 @@ import { ownerDocument } from '../../core/dom';
 import { ExtractionError } from '../../core/errors';
 import {
   ERR_CHATGPT_LOAD_OLDER_STALLED,
+  ERR_CONVERSATION_CHANGED,
   ERR_CHATGPT_LOAD_OLDER_TIMED_OUT,
   ERR_CHATGPT_NO_MESSAGES,
   ERR_CHATGPT_OPEN_TIMED_OUT,
@@ -809,7 +810,15 @@ export async function collectVirtualizedTurns(doc: Document, options: AutoScroll
 
   // Pull in any older turns first (long chats mount them as you reach the top), then walk
   // down from the very top. `autoScrollToLoad` leaves the viewport pinned there.
+  const path = doc.defaultView?.location?.pathname;
+  const requireSameConversation = (): void => {
+    // A hidden route stays mounted but its zero scroll height looks like the bottom.
+    if (doc.defaultView?.location?.pathname !== path || activePage(doc) !== page || container.clientHeight === 0) {
+      throw new ExtractionError(ERR_CONVERSATION_CHANGED);
+    }
+  };
   await autoScrollToLoad(doc, options);
+  requireSameConversation();
 
   const { stepDelayMs = SCROLL_STEP_DELAY_MS } = options;
   const stepPx = Math.max(1, Math.floor(container.clientHeight * WALK_STEP_FRACTION));
@@ -864,6 +873,7 @@ export async function collectVirtualizedTurns(doc: Document, options: AutoScroll
   let reachedBottom = false;
   for (let step = 0; ; step++) {
     await record();
+    requireSameConversation();
     if (container.scrollTop >= bottomScrollTop(container) - 1) {
       if (++atBottomHits >= 2) {
         reachedBottom = true;
