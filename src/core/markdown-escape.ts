@@ -72,10 +72,10 @@ function isBoundary(ch: string): boolean {
 
 // Escapes and code are consumed whole, so the page's own `<!-- -->` stays: it is behind a
 // backslash, inside code, or, in a file name an adapter wrote as it is, not beside a `*` run as
-// every guard is. A fenced block may hold blank lines. An inline span may not, so an odd
-// backtick in such a name reaches no further than its own paragraph.
+// every guard is. A fenced block starts a line and may hold blank lines. An inline span may not
+// hold one, so a stray backtick run in such a name reaches no further than its own paragraph.
 const TOKEN_SCAN =
-  /\\[\s\S]|(`{3,})[^`\n]*(?:\n[\s\S]*?)??\n[ \t>]*\1(?!`)|(`+)(?!`)(?:(?!\n\s*\n)[\s\S])*?(?<!`)\2(?!`)|`+|(?<=\*)<!-- -->|<!-- -->(?=\*)|\*+/g;
+  /\\[\s\S]|(?=`{3})(?<=^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*)(`{3,})[^`\n]*(?:\n[\s\S]*?)??\n[ \t>]*\1(?!`)|(`+)(?!`)(?:(?!\n\s*\n)[\s\S])*?(?<!`)\2(?!`)|`+|(?<=\*)<!-- -->|<!-- -->(?=\*)|\*+/gm;
 
 /**
  * Every `*` run a parser reads as a delimiter: not an escaped `*`, and not one inside code.

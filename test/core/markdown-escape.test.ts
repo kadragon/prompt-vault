@@ -3,8 +3,11 @@ import { escapeMarkdownBlock, escapeMarkdownText, splitEmphasisGuards } from '..
 
 describe('splitEmphasisGuards', () => {
   it('keeps a file name that spells a guard, and is not misled by a backtick in one', () => {
-    const marker = '[File: draft<!-- -->final.txt]\n\n[Artifact: it`s (MD)]';
-    expect(splitEmphasisGuards(`${marker}\n\n**a:**<!-- -->b \`c\``).text).toBe(`${marker}\n\n**a:**b \`c\``);
+    for (const title of ['it`s', 'a ``` b']) {
+      const marker = `[File: draft<!-- -->final.txt]\n\n[Artifact: ${title} (MD)]`;
+      const rest = '\n\n```\nx\n```\n\n`c`';
+      expect(splitEmphasisGuards(`${marker}\n\n**a:**<!-- -->b${rest}`).text).toBe(`${marker}\n\n**a:**b${rest}`);
+    }
   });
 
   it('keeps one in a code block that holds blank lines, in a list or not', () => {
