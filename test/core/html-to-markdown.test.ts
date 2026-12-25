@@ -153,6 +153,60 @@ describe('htmlToMarkdown', () => {
     expect(md('<p>김<strong> </strong>철수</p>')).toBe('김 철수');
   });
 
+  describe('emphasis whose edge punctuation touches a letter', () => {
+    // CommonMark reads `**“단어”**를` as literal asterisks: a closing run between
+    // punctuation and a letter cannot close. An empty comment is punctuation to the
+    // parser and nothing to the reader.
+    it('guards a closing delimiter between punctuation and a letter', () => {
+      expect(md('<p><strong>“단어”</strong>를</p>')).toBe('**“단어”**<!-- -->를');
+      expect(md('<p><em>(중요)</em>은</p>')).toBe('*(중요)*<!-- -->은');
+      expect(md('<p><strong>Note:</strong>text</p>')).toBe('**Note:**<!-- -->text');
+      expect(md('<p><strong>a*</strong>b</p>')).toBe('**a\\***<!-- -->b');
+    });
+
+    it('guards an opening delimiter between a letter and punctuation', () => {
+      expect(md('<p>이<strong>“단어”</strong></p>')).toBe('이<!-- -->**“단어”**');
+      expect(md('<p>이<strong>“단어”</strong>를</p>')).toBe('이<!-- -->**“단어”**<!-- -->를');
+    });
+
+    it('guards emphasis that ends in markup, which is punctuation too', () => {
+      expect(md('<p><strong><code>npm</code></strong>을</p>')).toBe('**`npm`**<!-- -->을');
+      expect(md('<p><strong><a href="https://x.io">링크</a></strong>를</p>')).toBe(
+        '**[링크](https://x.io)**<!-- -->를',
+      );
+      expect(md('<p><strong>완료✅</strong>입니다</p>')).toBe('**완료✅**<!-- -->입니다');
+    });
+
+    it('guards nested and adjacent emphasis once, outside the whole delimiter run', () => {
+      expect(md('<p><strong><em>“a”</em></strong>를</p>')).toBe('***“a”***<!-- -->를');
+      expect(md('<p><em><strong>중요:</strong> “b”</em>를</p>')).toBe('***중요:** “b”*<!-- -->를');
+      expect(md('<p><strong>“a”</strong><em>b</em></p>')).toBe('**“a”**<!-- -->*b*');
+      // Guarding only one of the two junctions here would unpair the other.
+      expect(md('<p><strong>a</strong><strong>b:</strong><strong>c</strong></p>')).toBe(
+        '**a**<!-- -->**b:**<!-- -->**c**',
+      );
+    });
+
+    it('sees the letter through a wrapper element and inside every inline context', () => {
+      expect(md('<p><span><strong>“단어”</strong></span><span>를</span></p>')).toBe(
+        '**“단어”**<!-- -->를',
+      );
+      expect(md('<ul><li><strong>“단어”</strong>를</li></ul>')).toBe('- **“단어”**<!-- -->를');
+      expect(md('<table><tr><td><strong>“단어”</strong>를</td></tr></table>')).toBe(
+        '| **“단어”**<!-- -->를 |\n| --- |',
+      );
+    });
+
+    it('adds nothing where the delimiters already work', () => {
+      expect(md('<p><strong>단어</strong>를</p>')).toBe('**단어**를');
+      expect(md('<p><strong>“단어”</strong> 를</p>')).toBe('**“단어”** 를');
+      expect(md('<p><strong>“단어”</strong>, 를</p>')).toBe('**“단어”**, 를');
+      expect(md('<p>(<strong>“단어”</strong>)</p>')).toBe('(**“단어”**)');
+      expect(md('<p><strong>“단어”</strong><br>를</p>')).toBe('**“단어”**\n를');
+      expect(md('<p>a <span>*</span> b</p>')).toBe('a * b');
+    });
+  });
+
   it('does not over-escape real HTML formatting', () => {
     // Serializer-generated markers (##, **, `, - ) must stay unescaped.
     expect(md('<h1>Title</h1>')).toBe('# Title');

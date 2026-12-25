@@ -11,7 +11,7 @@
 // (AGENTS.md #3) bans the alternative — one adapter importing another's module. Nothing
 // here may reference a provider-specific selector, class, or attribute.
 
-import { escapeMarkdownText } from './markdown-escape';
+import { EMPHASIS_GUARD, escapeMarkdownText, needsEmphasisGuard } from './markdown-escape';
 
 /** Serialize a prose *container* — its block children become the Markdown blocks. */
 export function htmlToMarkdown(root: Element): string {
@@ -341,9 +341,12 @@ function serializeInlineNodes(nodes: Node[], inTable = false): string {
   // fence on either side fails to close at all). On the page they are one continuous
   // run of code text, so the bodies accumulate here and flush as a single span.
   let codeBody: string | null = null;
+  const append = (piece: string): void => {
+    out += (needsEmphasisGuard(out, piece) ? EMPHASIS_GUARD : '') + piece;
+  };
   const flushCode = (): void => {
     if (codeBody === null) return;
-    out += inlineCode(codeBody, inTable);
+    append(inlineCode(codeBody, inTable));
     codeBody = null;
   };
   for (let idx = 0; idx < flat.length; idx++) {
@@ -370,7 +373,7 @@ function serializeInlineNodes(nodes: Node[], inTable = false): string {
       );
       if (text === '') continue;
       flushCode();
-      out += joinGap(out, text);
+      append(joinGap(out, text));
       continue;
     }
     if (node.nodeType !== NODE_ELEMENT) continue;
@@ -384,7 +387,7 @@ function serializeInlineNodes(nodes: Node[], inTable = false): string {
     // neither emits anything nor separates two code spans that surround it.
     if (chunk === '') continue;
     flushCode();
-    out += joinGap(out, chunk);
+    append(joinGap(out, chunk));
   }
   flushCode();
   return out;

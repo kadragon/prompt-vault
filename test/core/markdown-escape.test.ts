@@ -19,6 +19,11 @@ describe('escapeMarkdownText', () => {
     });
   });
 
+  it('escapes a literal empty comment so it is not taken for an emphasis guard', () => {
+    expect(escapeMarkdownText('a <!-- --> b')).toBe('a \\<!-- --> b');
+    expect(escapeMarkdownText('a < b <!-- note -->')).toBe('a < b <!-- note -->');
+  });
+
   describe('inline structure characters', () => {
     it('escapes backtick, open and close brackets anywhere', () => {
       expect(escapeMarkdownText('see [1] and `x`')).toBe('see \\[1\\] and \\`x\\`');

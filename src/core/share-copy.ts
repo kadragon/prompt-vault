@@ -6,6 +6,7 @@
 // here may claim the result is anonymized.
 
 import type { Conversation, Message } from './conversation';
+import { EMPHASIS_GUARD, emphasisGuardOffsets, stripEmphasisGuards } from './markdown-escape';
 
 export type ShareCandidateKind = 'email' | 'phone';
 
@@ -47,7 +48,8 @@ const TOKEN: Record<ShareCandidateKind | 'term', string> = {
 //     delimiters around `**a@x.io**`, `~~a@x.io~~` or inline code stay outside the
 //     match and still render. Any other backslash before a local-part character
 //     (`a\qb@x.io`, raw text) is taken too; one before `[` is not, so the escaped
-//     brackets of `\[a@x.io\]` stay balanced.
+//     brackets of `\[a@x.io\]` stay balanced. An emphasis guard may sit in that run, so
+//     `**john.**<!-- -->doe@x.io` is masked whole.
 // A match never starts right after an odd run of backslashes: that backslash is the second
 // half of an escaped `\\` pair (`C:\\Users\\kim@x.io`), and taking it would drop a
 // backslash from the rendered text.
@@ -64,7 +66,7 @@ const TOKEN: Record<ShareCandidateKind | 'term', string> = {
 const LOCAL_CHARS = String.raw`A-Za-z0-9._%+\-\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F`;
 const LOCAL_ATOM = String.raw`(?:[${LOCAL_CHARS}]|\\[${LOCAL_CHARS}_*~|'\`])+`;
 const EMAIL = new RegExp(
-  String.raw`(?=[^\s@]{1,128}@)(?<!(?:^|[^\\])(?:\\\\)*\\)${LOCAL_ATOM}(?:[*~|'\`]+${LOCAL_ATOM})*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
+  String.raw`(?=(?:${EMPHASIS_GUARD}|[^\s@]){1,128}@)(?<!(?:^|[^\\])(?:\\\\)*\\)${LOCAL_ATOM}(?:(?:[*~|'\`]|${EMPHASIS_GUARD})+${LOCAL_ATOM})*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
   'g',
 );
 
@@ -110,7 +112,8 @@ export function findShareCandidates(conversation: Conversation): ShareCandidate[
     for (const [kind, pattern] of DETECTORS) {
       for (const match of message.content.matchAll(pattern)) {
         const start = match.index;
-        candidates.push({ kind, text: match[0], messageIndex, start, end: start + match[0].length });
+        const text = stripEmphasisGuards(match[0]);
+        candidates.push({ kind, text, messageIndex, start, end: start + match[0].length });
       }
     }
   });
@@ -278,7 +281,8 @@ const WHITESPACE = /^\s$/;
 // the reader `김 철수` all the same. A backtick run may come before the `*` run and, only
 // when that `*` run is not empty, after it as well: two runs that could meet would let a
 // failed match try every split of a long backtick run.
-const TERM_GAP_SIDE = '`*(\\*{0,3})(?:(?<=\\*)`+)?';
+// An emphasis guard is invisible too, and sits beside a `*` run or between two.
+const TERM_GAP_SIDE = `\`*(\\*{0,3})(?:${EMPHASIS_GUARD}\\*{0,3})?(?:(?<=\\*)\`+)?`;
 const TERM_WORD_GAP = `${TERM_GAP_SIDE}\\s+${TERM_GAP_SIDE}`;
 // The four i letters match one another per character: whole-term casing alone cannot reach a
 // mixed form like `Işık` from `ışık` or `IŞIK`, and a Turkish name is often written that way.
@@ -291,6 +295,11 @@ const LATIN_WORD_CHAR = new RegExp(`^${LATIN_WORD_CLASS}$`);
 // the scan restarts one code unit past each match start instead of past its end.
 function termSpans(content: string, pattern: RegExp): Span[] {
   const spans: Span[] = [];
+  // A guard is not page text: a term like `-` must not match in one and break it open. A word
+  // gap may still swallow a whole one.
+  const guards = emphasisGuardOffsets(content);
+  const inGuard = (offset: number): boolean =>
+    guards.some((at) => at <= offset && offset < at + EMPHASIS_GUARD.length);
   pattern.lastIndex = 0;
   for (let match = pattern.exec(content); match; match = pattern.exec(content)) {
     // Only the gap's own `*` are delimiters: a `*` the term spells (`int* p` in code) is text.
@@ -299,7 +308,8 @@ function termSpans(content: string, pattern: RegExp): Span[] {
       if (match[g]) gapStars.push([match.indices![g]![0], -match[g].length]);
       if (match[g + 1]) gapStars.push([match.indices![g + 1]![0], match[g + 1].length]);
     }
-    spans.push({ start: match.index, end: match.index + match[0].length, token: TOKEN.term, gapStars });
+    const end = match.index + match[0].length;
+    if (!inGuard(match.index) && !inGuard(end - 1)) spans.push({ start: match.index, end, token: TOKEN.term, gapStars });
     // Step one code point, not one code unit: under the `u` flag a lastIndex inside a
     // surrogate pair snaps back to the pair's start, so `+ 1` on a match that starts with an
     // emoji or `𠮷` would rematch the same spot forever.

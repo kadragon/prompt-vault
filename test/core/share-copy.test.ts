@@ -648,3 +648,42 @@ describe('createShareCopy', () => {
     expect(md).toContain('[REDACTED]');
   });
 });
+
+describe('emphasis guards in the share copy', () => {
+  function prose(html: string): string {
+    const container = new Window().document.createElement('div');
+    container.innerHTML = html;
+    return htmlToMarkdown(container as unknown as Element);
+  }
+
+  it('masks a term beside a guard and keeps the guard', () => {
+    const content = prose('<p><strong>“김철수”</strong>는</p>');
+    expect(share(content, { manualTerms: ['김철수'] })).toBe('**“[REDACTED]”**<!-- -->는');
+  });
+
+  it('masks a whole email whose local part holds a guard', () => {
+    for (const html of ['<p><strong>john.</strong>doe@x.io</p>', '<p>john<em>.d</em>oe@x.io</p>']) {
+      const content = prose(html);
+      expect(content).toContain('<!-- -->');
+      expect(createShareCopyWithCount(single(content), { excluded: [], manualTerms: [], neutralTitle: NEUTRAL }).masked).toBe(1);
+      expect(share(content)).not.toMatch(/john|oe/);
+      expect(texts(content)[0]).not.toContain('<!--');
+    }
+  });
+
+  it('never matches a term inside a guard, but still matches the same text on the page', () => {
+    const content = prose('<p><strong>a-b!</strong>c <code>&lt;!-- --&gt;</code></p>');
+    expect(share(content, { manualTerms: ['-'] })).toBe(
+      '**a[REDACTED]b!**<!-- -->c `<![REDACTED][REDACTED] [REDACTED][REDACTED]>`',
+    );
+  });
+
+  it('masks a term whose word gap holds a guard', () => {
+    const closing = prose('<p><strong><code>홍 </code></strong>길동</p>');
+    expect(closing).toBe('**`홍 `**<!-- -->길동');
+    expect(share(closing, { manualTerms: ['홍 길동'] })).toContain('[REDACTED]');
+    const between = prose('<p><em>홍</em><em><code> 길동</code></em></p>');
+    expect(between).toBe('*홍*<!-- -->*` 길동`*');
+    expect(share(between, { manualTerms: ['홍 길동'] })).not.toMatch(/홍|길동/);
+  });
+});

@@ -23,11 +23,63 @@
 //     `*`, `+` (all three CommonMark bullet markers), and an ordered-list marker
 //     `\d+.` / `\d+)` that is actually followed by whitespace or end-of-run (so a
 //     decimal like `1.23` is left alone)
+//   - a literal `<!-- -->`, which would otherwise read as this module's EMPHASIS_GUARD
 //
 // `atLineStart` matters because inline serialization escapes each text node
 // independently: a run after an inline element (`**bold** - x`) is NOT at a line
 // start, so its leading `-` must not be treated as a bullet. Callers pass true
 // only for text that genuinely begins a line/heading.
+
+/**
+ * An empty HTML comment the serializer puts between an emphasis delimiter and a letter.
+ * CommonMark cannot close `**“단어”**` before `를` (nor open one after a letter), because
+ * the delimiter then sits between punctuation and a letter. The comment's `<` and `>` are
+ * punctuation to the parser and nothing to the reader, so the emphasis renders and the
+ * visible text stays the page's own.
+ */
+export const EMPHASIS_GUARD = '<!-- -->';
+
+/** Whether a `*` run at the junction of two emitted pieces needs an EMPHASIS_GUARD there. */
+export function needsEmphasisGuard(before: string, after: string): boolean {
+  let end = before.length;
+  while (before[end - 1] === '*') end--;
+  let slashes = 0;
+  while (before[end - 1 - slashes] === '\\') slashes++;
+  // An escaped star is page text, not the start of the delimiter run behind it.
+  if (end < before.length && slashes % 2 === 1) end++;
+  const start = /^\**/.exec(after)![0].length;
+  // Two code units hold one whole code point: half an emoji classifies as nothing.
+  const left = [...before.slice(Math.max(0, end - 2), end)].at(-1) ?? ' ';
+  const right = [...after.slice(start, start + 2)][0] ?? ' ';
+  const closing = before.length - end;
+  const opening = start;
+  // Two equal runs that touch (`**a****b**`) read as one run no parser splits in half.
+  if (closing > 0 && closing === opening) return true;
+  return (closing > 0 && isEdge(left) && !isBoundary(right)) || (opening > 0 && isEdge(right) && !isBoundary(left));
+}
+
+// CommonMark 0.31 counts symbols (`✅`, `₩`) as punctuation and earlier versions do not. Take
+// the stricter reading on each side, so the emphasis renders under both.
+function isEdge(ch: string): boolean {
+  return isPunctuation(ch) || /\p{S}/u.test(ch);
+}
+
+function isBoundary(ch: string): boolean {
+  return isWhitespace(ch) || isPunctuation(ch);
+}
+
+// Escapes and code (inline or fenced) are consumed whole, so a page's own `<!-- -->` stays.
+const GUARD_SCAN = /\\[\s\S]|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|<!-- -->/g;
+
+/** Where each EMPHASIS_GUARD starts, for a reader that must not take one for page text. */
+export function emphasisGuardOffsets(markdown: string): number[] {
+  return [...markdown.matchAll(GUARD_SCAN)].filter(([match]) => match === EMPHASIS_GUARD).map((m) => m.index);
+}
+
+/** Drop every EMPHASIS_GUARD, for exporters whose output no CommonMark parser reads. */
+export function stripEmphasisGuards(markdown: string): string {
+  return markdown.replace(GUARD_SCAN, (match) => (match === EMPHASIS_GUARD ? '' : match));
+}
 
 /**
  * Backslash-escape Markdown-significant characters in plain source text.
@@ -102,7 +154,7 @@ function escapeBlockLine(line: string): string {
 
 // Single left-to-right scan over the ORIGINAL text so the backslashes we add
 // never perturb the neighbor lookups used for flanking classification. Escapes
-// `\`, `` ` ``, `[`, `]`, `|` unconditionally and `*`/`_`/`~` runs when flanking.
+// `\`, `` ` ``, `[`, `]`, `|` and a literal guard unconditionally and `*`/`_`/`~` runs when flanking.
 // Backslash is handled by the same branch, so it is always escaped as it is
 // read — no separate char is ever escaped ahead of its own backslash.
 function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
@@ -110,7 +162,14 @@ function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
-    if (ch === '\\' || ch === '`' || ch === '[' || ch === ']' || ch === '|') {
+    if (
+      ch === '\\' ||
+      ch === '`' ||
+      ch === '[' ||
+      ch === ']' ||
+      ch === '|' ||
+      text.startsWith(EMPHASIS_GUARD, i)
+    ) {
       out += `\\${ch}`;
       i++;
       continue;

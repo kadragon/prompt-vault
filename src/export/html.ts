@@ -4,11 +4,13 @@
 // stays unit-testable. `Message.content` is already GitHub-flavored Markdown (the
 // adapter normalized provider HTML upstream); rather than re-render it to rich HTML
 // (which would need a Markdown parser), this exporter shows each message's Markdown
-// verbatim inside an HTML-escaped `<pre>` block — a faithful source view. Output is
+// verbatim inside an HTML-escaped `<pre>` block — a faithful source view, minus the
+// emphasis guards only a Markdown parser needs. Output is
 // deterministic: the same Conversation yields the same bytes (no timestamp, Date, or
 // randomness here).
 
 import type { Conversation, Role } from '../core/conversation';
+import { stripEmphasisGuards } from '../core/markdown-escape';
 import { buildExportFilename } from './filename';
 
 // Human-readable section heading per role. Kept exhaustive over Role so a new role
@@ -38,7 +40,7 @@ export function toHtml(conversation: Conversation): string {
     .map(
       (message) =>
         `<section><h2>${escapeHtml(ROLE_HEADING[message.role])}</h2>` +
-        `<pre>${escapeHtml(message.content)}</pre></section>`,
+        `<pre>${escapeHtml(stripEmphasisGuards(message.content))}</pre></section>`,
     )
     .join('\n');
   const title = escapeHtml(conversation.title);
