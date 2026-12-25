@@ -323,8 +323,8 @@ function asLanguageToken(raw: string): string {
 /**
  * Serialize inline content. `inTable` says the result becomes one GFM table cell,
  * which changes how a code body is escaped — see `escapeCellPipes`.
+ * `within` holds the emphasis delimiters already open around these nodes — see `flattenWrappers`.
  */
-// `within` holds the emphasis delimiters already open around these nodes (see emphasis).
 function serializeInline(el: Element, inTable = false, within: readonly string[] = []): string {
   return serializeInlineNodes(Array.from(el.childNodes), inTable, within);
 }
@@ -333,7 +333,7 @@ function serializeInline(el: Element, inTable = false, within: readonly string[]
 // serializeInline so a list item can serialize a subset of its children (the
 // inline run between block segments) without re-wrapping them in an element.
 function serializeInlineNodes(nodes: Node[], inTable = false, within: readonly string[] = []): string {
-  const flat = flattenWrappers(nodes);
+  const flat = flattenWrappers(nodes, within);
   let out = '';
   // Body of a code span that has been read but not yet emitted. Two code spans with
   // nothing visible between them have no two-span spelling in Markdown: `` `k` ``
@@ -410,14 +410,18 @@ function joinGap(out: string, next: string): string {
  * `<span>`, and `<code>k</code><span><code>k</code> x</span>` shows one continuous
  * run of code followed by text; without flattening, the span is opaque and the two
  * spans are emitted back to back as the unreadable `` `k``k` ``.
+ *
+ * An `<em>` inside an `<em>` is such a wrapper too, whatever sits between them: it changes
+ * nothing on the page, and delimiters for both would read as the `**` of bold.
  */
-function flattenWrappers(nodes: Node[]): Node[] {
+function flattenWrappers(nodes: Node[], within: readonly string[]): Node[] {
   const out: Node[] = [];
   for (const node of nodes) {
     if (node.nodeType === NODE_ELEMENT) {
       const el = node as Element;
-      if (!MARKUP_INLINE.has(el.tagName.toLowerCase())) {
-        out.push(...flattenWrappers(Array.from(el.childNodes)));
+      const tag = el.tagName.toLowerCase();
+      if (!MARKUP_INLINE.has(tag) || within.includes(EMPHASIS_DELIMITER[tag])) {
+        out.push(...flattenWrappers(Array.from(el.childNodes), within));
         continue;
       }
     }
@@ -425,6 +429,8 @@ function flattenWrappers(nodes: Node[]): Node[] {
   }
   return out;
 }
+
+const EMPHASIS_DELIMITER: Record<string, string> = { strong: '**', b: '**', em: '*', i: '*' };
 
 /**
  * The tags `serializeInlineElement` renders with markup of its own. Everything else
@@ -470,11 +476,7 @@ function lastVisibleChar(nodes: Node[], from: number): string {
 // stay inside the delimiters (`** x**` is not emphasis), but it is still a word gap on the
 // page: `<em>김</em><strong> 철수</strong>` reads `김 철수`, so the space moves outside,
 // `*김* **철수**`, instead of vanishing into `*김***철수**`.
-//
-// `<em>` inside `<em>` shows the reader nothing more, and `**` for the pair would read as bold,
-// so the inner one adds no delimiters.
 function emphasis(el: Element, delimiter: string, inTable: boolean, within: readonly string[]): string {
-  if (within.includes(delimiter)) return serializeInline(el, inTable, within);
   const raw = serializeInline(el, inTable, [...within, delimiter]);
   const body = raw.trim();
   // A body of whitespace alone (`김<strong> </strong>철수`) is still the word gap.
@@ -495,10 +497,9 @@ function serializeInlineElement(el: Element, inTable: boolean, within: readonly 
   switch (tag) {
     case 'strong':
     case 'b':
-      return emphasis(el, '**', inTable, within);
     case 'em':
     case 'i':
-      return emphasis(el, '*', inTable, within);
+      return emphasis(el, EMPHASIS_DELIMITER[tag], inTable, within);
     // Unreachable in practice — `serializeInlineNodes` intercepts a `<code>` before
     // dispatching here, so it can merge a run of them. Kept so this switch stays the
     // single statement of which tags render markup of their own, which is the

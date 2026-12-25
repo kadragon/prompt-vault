@@ -200,6 +200,8 @@ describe('htmlToMarkdown', () => {
     it('writes one pair of delimiters for emphasis nested in its own kind', () => {
       expect(md('<p><em>:</em><em><em>)</em>.</em></p>')).toBe('*:*<!-- -->*).*');
       expect(md('<p><strong>a<em>b<b>c</b></em></strong></p>')).toBe('**a*bc***');
+      // The text on each side of the inner tag now touches, so the literal `<!` is escaped.
+      expect(md('<p><em>a<em>&lt;</em>!-- x --&gt;</em></p>')).toBe('*a\\<!-- x -->*');
       // An outer element that wraps blocks writes no delimiters itself, so the inner one must.
       expect(md('<ul><li><strong><p><strong>a</strong></p></strong></li></ul>')).toBe('- **a**');
     });
