@@ -73,8 +73,9 @@ const END_SETTLE_ROUNDS = 2;
 // Hard anti-runaway ceiling, far above any real conversation's step count (the primary
 // bound is derived from the live scroll height each iteration).
 const WALK_ABSOLUTE_MAX_STEPS = 2000;
-// How far back the walk looks to tell whether it is getting nearer to the bottom: 6 s, long enough to
-// span several bursts of an answer being written, and short against the 60 s stream bound.
+// How far back the walk looks to tell whether it is getting nearer to the bottom: 6 s, short
+// against the 60 s stream bound. Growth in bursts seconds apart can look like a gain for a round, and
+// the walk then runs to its scroll cap: ending late is safer than ending an export that would finish.
 const WALK_TREND_ROUNDS = 40;
 // A live response can remain at the bottom while it streams for tens of seconds. The
 // measured stream marker is the completion signal, so the bottom dwell has a bound of its own,
