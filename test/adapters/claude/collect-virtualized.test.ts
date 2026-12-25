@@ -863,13 +863,15 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     });
 
     // Regaining the distance takes 480 rounds, more than the 400 that falling behind may last.
-    // A second correction in that time must not pass for an answer that is still outrunning the walk.
+    // A second correction in that time, small or larger than the distance regained, must not pass for
+    // an answer that is still outrunning the walk.
     it.each([
-      ['once', 700],
-      ['twice', 690],
-    ])('exports a list whose height is corrected %s on the way down while the answer runs', async (_case, firstCount) => {
+      ['once', 700, 700],
+      ['twice', 690, 700],
+      ['twice by a lot', 700, 1300],
+    ])('exports a list whose height is corrected %s on the way down while the answer runs', async (_case, firstCount, count) => {
       const reading = longChat((last) => setTimeout(() => (last.streamNeverSettles = false), 10_000), {
-        count: 700,
+        count,
         firstHeight: 100 * TURN_H,
         alwaysRendered: true,
         onStart: (container) => {
@@ -879,11 +881,11 @@ describe('collectVirtualizedTurns — recycling message list', () => {
             if (!sawTop || container.scrollTop < 50 * TURN_H) return;
             clearInterval(correct);
             container.scrollHeight = firstCount * TURN_H;
-            setTimeout(() => (container.scrollHeight = 700 * TURN_H), 65_000);
+            setTimeout(() => (container.scrollHeight = count * TURN_H), 65_000);
           }, 50);
         },
       });
-      const read = expect(reading).resolves.toHaveLength(700);
+      const read = expect(reading).resolves.toHaveLength(count);
       await vi.runAllTimersAsync();
       await read;
     });

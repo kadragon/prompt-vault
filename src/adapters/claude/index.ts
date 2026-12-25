@@ -73,6 +73,9 @@ const END_SETTLE_ROUNDS = 2;
 // Hard anti-runaway ceiling, far above any real conversation's step count (the primary
 // bound is derived from the live scroll height each iteration).
 const WALK_ABSOLUTE_MAX_STEPS = 2000;
+// How far back the walk looks to tell whether it is getting nearer to the bottom: 6 s, long enough to
+// span several bursts of an answer being written, and short against the 60 s stream bound.
+const WALK_TREND_ROUNDS = 40;
 // A live response can remain at the bottom while it streams for tens of seconds. The
 // measured stream marker is the completion signal, so the bottom dwell has a bound of its own,
 // apart from the scroll-step count, while still refusing an unending stream.
@@ -1433,9 +1436,9 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
  * Without one, a list that turns out taller is scrolled as before.
  *
  * An answer can also outrun the walk before it ever reached the bottom. The same bound then counts
- * the rounds since the walk was last closer to the bottom than ever before, and ends it only when
- * the bottom is as far away as it has been in those rounds. After a list is corrected to a greater
- * height the walk can need more rounds than that to regain the distance, but it is catching up.
+ * consecutive rounds in which the bottom is no nearer than `WALK_TREND_ROUNDS` earlier. Only growth
+ * that goes on keeps that up: after a list is corrected to a greater height, however much, the walk
+ * is nearer again within that many rounds.
  *
  * Deliberately NOT ended early on the declared row total, even though `collectVirtualizedTurns`
  * now reads one — "every position is filled" is not "every turn is finished". The bottom pass
@@ -1466,8 +1469,7 @@ async function walk(
   let waitRounds = 0;
   let reachedBottom = false;
   let behindRounds = 0;
-  let closest = Number.POSITIVE_INFINITY;
-  let farthest = 0;
+  const recentDistances: number[] = [];
   for (;;) {
     record();
     while (motion.holdAt?.(container)) {
@@ -1490,14 +1492,11 @@ async function walk(
       const cap = maxSteps ?? (motion.isAnswerRunning ? Math.max(geometryCap, STREAM_SETTLE_MAX_STEPS) : geometryCap);
       if (scrollSteps >= cap || scrollSteps >= WALK_ABSOLUTE_MAX_STEPS) return false;
       scrollSteps++;
-      if (belowViewport < closest) {
-        closest = farthest = belowViewport;
-        behindRounds = 0;
-      } else {
-        behindRounds = motion.isAnswerRunning?.() ? behindRounds + 1 : 0;
-        if (behindRounds >= (maxSteps ?? STREAM_SETTLE_MAX_STEPS) && belowViewport >= farthest) return false;
-        farthest = Math.max(farthest, belowViewport);
-      }
+      const earlier = recentDistances.length < WALK_TREND_ROUNDS ? recentDistances[0] : recentDistances.shift();
+      recentDistances.push(belowViewport);
+      const isBehind = belowViewport >= (earlier ?? belowViewport) && motion.isAnswerRunning?.();
+      behindRounds = isBehind ? behindRounds + 1 : 0;
+      if (behindRounds > (maxSteps ?? STREAM_SETTLE_MAX_STEPS)) return false;
     }
     motion.step(container);
     await delay(stepDelayMs);
