@@ -1432,6 +1432,11 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
  * the walk further behind, so once the bottom was reached, every round with a running answer waits.
  * Without one, a list that turns out taller is scrolled as before.
  *
+ * An answer can also outrun the walk before it ever reached the bottom. The same bound then counts
+ * the rounds since the walk was last closer to the bottom than ever before, and ends it only when
+ * the bottom is as far away as it has been in those rounds. After a list is corrected to a greater
+ * height the walk can need more rounds than that to regain the distance, but it is catching up.
+ *
  * Deliberately NOT ended early on the declared row total, even though `collectVirtualizedTurns`
  * now reads one — "every position is filled" is not "every turn is finished". The bottom pass
  * may additionally require the measured `data-is-streaming="false"` marker; a missing marker
@@ -1460,6 +1465,9 @@ async function walk(
   let scrollSteps = 0;
   let waitRounds = 0;
   let reachedBottom = false;
+  let behindRounds = 0;
+  let closest = Number.POSITIVE_INFINITY;
+  let farthest = 0;
   for (;;) {
     record();
     while (motion.holdAt?.(container)) {
@@ -1482,6 +1490,14 @@ async function walk(
       const cap = maxSteps ?? (motion.isAnswerRunning ? Math.max(geometryCap, STREAM_SETTLE_MAX_STEPS) : geometryCap);
       if (scrollSteps >= cap || scrollSteps >= WALK_ABSOLUTE_MAX_STEPS) return false;
       scrollSteps++;
+      if (belowViewport < closest) {
+        closest = farthest = belowViewport;
+        behindRounds = 0;
+      } else {
+        behindRounds = motion.isAnswerRunning?.() ? behindRounds + 1 : 0;
+        if (behindRounds >= (maxSteps ?? STREAM_SETTLE_MAX_STEPS) && belowViewport >= farthest) return false;
+        farthest = Math.max(farthest, belowViewport);
+      }
     }
     motion.step(container);
     await delay(stepDelayMs);
