@@ -482,7 +482,7 @@ function emphasis(el: Element, delimiter: string, inTable: boolean): string {
   // past the first inner pair with no space on either side can do that; where it is a closer,
   // or a `*` in code, the split is needless and harmless.
   const laterRuns = body.startsWith('*') ? [...body.matchAll(/(?<!\\)\*+/g)].slice(2) : [];
-  const split = laterRuns.some(({ 0: run, index }) => /^\S\*+\S/.test(body.slice(index - 1, index + run.length + 1)))
+  const split = laterRuns.some(({ 0: run, index }) => /^\S\*+[^\s*]/.test(body.slice(index - 1, index + run.length + 1)))
     ? EMPHASIS_GUARD
     : '';
   return `${before}${delimiter}${split}${body}${delimiter}${after}`;
