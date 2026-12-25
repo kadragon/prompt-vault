@@ -74,11 +74,6 @@ function isBoundary(ch: string): boolean {
 // own `<!-- -->` stays: it is either escaped or inside code.
 const TOKEN_SCAN = /\\[\s\S]|(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|`+|<!-- -->|\*+/g;
 
-/** Where each EMPHASIS_GUARD starts, for a reader that must not take one for page text. */
-export function emphasisGuardOffsets(markdown: string): number[] {
-  return [...markdown.matchAll(TOKEN_SCAN)].filter(([match]) => match === EMPHASIS_GUARD).map((m) => m.index);
-}
-
 /**
  * Every `*` run a parser reads as a delimiter: not an escaped `*`, and not one inside code.
  * `twoWay` marks a run that may both open and close: no space beside it, and not punctuation on
@@ -97,23 +92,19 @@ export function delimiterRuns(markdown: string): Array<{ twoWay: boolean }> {
 }
 
 /**
- * Drop every EMPHASIS_GUARD, for output no CommonMark parser reads. A slice of a longer text
- * passes that text's `guards` and its own `start`/`end`: read alone, it may begin inside code.
+ * Swap every EMPHASIS_GUARD for `replacement`: nothing, for output no CommonMark parser reads.
+ * The same characters in code or behind a backslash are the page's own and stay.
  */
-export function stripEmphasisGuards(
-  markdown: string,
-  guards: readonly number[] = emphasisGuardOffsets(markdown),
-  start = 0,
-  end = markdown.length,
-): string {
-  let out = '';
-  let cursor = start;
-  for (const at of guards) {
-    if (at < start || at >= end) continue;
-    out += markdown.slice(cursor, at);
-    cursor = at + EMPHASIS_GUARD.length;
-  }
-  return out + markdown.slice(cursor, end);
+export function replaceEmphasisGuards(markdown: string, replacement = ''): string {
+  return markdown.replace(TOKEN_SCAN, (token) => (token === EMPHASIS_GUARD ? replacement : token));
+}
+
+/**
+ * A name an adapter puts in a marker (`[File: name]`) otherwise as it is. Only what would be
+ * mistaken for an EMPHASIS_GUARD, or hide a real one behind a stray code span, is escaped.
+ */
+export function escapeMarkerName(name: string): string {
+  return name.replace(/(\\*)(`|<(?=!))/g, '$1$1\\$2');
 }
 
 /**

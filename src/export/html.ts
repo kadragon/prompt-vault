@@ -10,7 +10,7 @@
 // randomness here).
 
 import type { Conversation, Role } from '../core/conversation';
-import { stripEmphasisGuards } from '../core/markdown-escape';
+import { replaceEmphasisGuards } from '../core/markdown-escape';
 import { buildExportFilename } from './filename';
 
 // Human-readable section heading per role. Kept exhaustive over Role so a new role
@@ -40,7 +40,7 @@ export function toHtml(conversation: Conversation): string {
     .map(
       (message) =>
         `<section><h2>${escapeHtml(ROLE_HEADING[message.role])}</h2>` +
-        `<pre>${escapeHtml(stripEmphasisGuards(message.content))}</pre></section>`,
+        `<pre>${escapeHtml(replaceEmphasisGuards(message.content))}</pre></section>`,
     )
     .join('\n');
   const title = escapeHtml(conversation.title);

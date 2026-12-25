@@ -202,6 +202,8 @@ describe('geminiAdapter.extract', () => {
     );
     const convo = await geminiAdapter.extract(docFrom(html));
     expect(convo.messages[0]).toEqual({ role: 'user', content: '[File: notes.txt]' });
+    const named = await geminiAdapter.extract(docFrom(html.replace('>notes<', '>a&lt;!-- --&gt;b<')));
+    expect(named.messages[0].content).toBe('[File: a\\<!-- -->b.txt]');
   });
 
   it('fails loud when a prompt attachment preview has an unknown shape', async () => {

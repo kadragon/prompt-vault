@@ -166,6 +166,8 @@ describe('claudeAdapter.extract', () => {
     const english = await claudeAdapter.extract(docFrom(rowFor('Document · MD')));
     expect(korean.messages[1].content).toBe('[Artifact: Pv probe artifact (MD)]\n\nthe answer');
     expect(english.messages[1].content).toBe(korean.messages[1].content);
+    const html = rowFor('Document · MD').replace('Pv probe artifact', 'a&lt;!-- --&gt;b');
+    expect((await claudeAdapter.extract(docFrom(html))).messages[1].content).toContain('[Artifact: a\\<!-- -->b (MD)]');
   });
 
   // A kind outside the measured two-part shape is passed through unchanged rather than throwing.
@@ -397,6 +399,8 @@ describe('claudeAdapter.extract', () => {
       const convo = await claudeAdapter.extract(docFrom(html));
       expect(convo.messages).toHaveLength(2);
       expect(convo.messages[1]).toEqual({ role: 'user', content: '[File: report.pdf]' });
+      const named = await claudeAdapter.extract(docFrom(html.replace('report.pdf', 'a&lt;!-- --&gt;b.pdf')));
+      expect(named.messages[1].content).toBe('[File: a\\<!-- -->b.pdf]');
     });
 
     it('reads the file-card shape too, which renders no `<img>` in the row', async () => {

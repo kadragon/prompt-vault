@@ -140,6 +140,7 @@ describe('findShareCandidates', () => {
     ['an intraword-delimiter run', 'a*'.repeat(100_000)],
     ['an escape run', 'a\\_'.repeat(66_000)],
     ["an apostrophe run", "a'".repeat(100_000)],
+    ['a run of emphasis guards', 'a<!-- -->'.repeat(22_000)],
   ])('scans a long @-less run of %s in linear time', (_label, blob) => {
     // An unbounded local part retried at every offset made these quadratic: 40k chars took
     // ~2.6 s per call (200k: ~44 s), and the modal recomputes on every checkbox or term change.
@@ -682,6 +683,13 @@ describe('emphasis guards in the share copy', () => {
     expect(share(content, { manualTerms: ['-'] })).toBe(
       '**a[REDACTED]b!**<!-- -->c `<![REDACTED][REDACTED] [REDACTED][REDACTED]>`',
     );
+  });
+
+  it('does not step over the same characters when the page shows them in code', () => {
+    const email = prose('<p><strong>“a”</strong>b <code>foo&lt;!-- --&gt;bar@x.io</code></p>');
+    expect(share(email)).toBe('**“a”**<!-- -->b `foo<!-- -->[EMAIL]`');
+    const term = prose('<p><code>foo&lt;!-- --&gt; bar</code></p>');
+    expect(share(term, { manualTerms: ['foo bar'] })).toBe(term);
   });
 
   it('masks a term whose word gap holds a guard', () => {

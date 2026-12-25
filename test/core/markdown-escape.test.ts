@@ -1,5 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { escapeMarkdownBlock, escapeMarkdownText } from '../../src/core/markdown-escape';
+import { escapeMarkdownBlock, escapeMarkdownText, escapeMarkerName, replaceEmphasisGuards } from '../../src/core/markdown-escape';
+
+describe('escapeMarkerName', () => {
+  it('leaves an ordinary name as it is', () => {
+    expect(escapeMarkerName('report_v2 [final] *new* (1).pdf')).toBe('report_v2 [final] *new* (1).pdf');
+  });
+
+  it('keeps a name from passing for a guard or hiding one', () => {
+    for (const name of ['draft<!-- -->final.txt', 'a\\<!-- -->b', 'a\\\\<!-- -->b']) {
+      const marker = `[File: ${escapeMarkerName(name)}]`;
+      expect(replaceEmphasisGuards(marker)).toBe(marker);
+    }
+    const marker = `[Artifact: ${escapeMarkerName('it`s')}]`;
+    expect(replaceEmphasisGuards(`${marker}\n\n**a:**<!-- -->b \`c\``)).toBe(`${marker}\n\n**a:**b \`c\``);
+  });
+});
 
 describe('escapeMarkdownText', () => {
   describe('backslash', () => {

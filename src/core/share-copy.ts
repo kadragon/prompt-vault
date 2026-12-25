@@ -6,7 +6,7 @@
 // here may claim the result is anonymized.
 
 import type { Conversation, Message } from './conversation';
-import { EMPHASIS_GUARD, emphasisGuardOffsets, stripEmphasisGuards } from './markdown-escape';
+import { EMPHASIS_GUARD, replaceEmphasisGuards } from './markdown-escape';
 
 export type ShareCandidateKind = 'email' | 'phone';
 
@@ -37,6 +37,11 @@ const TOKEN: Record<ShareCandidateKind | 'term', string> = {
   term: '[REDACTED]',
 };
 
+// What the patterns below see in place of an emphasis guard: as long, so offsets still fit the
+// content, and never page text. Searching for the guard itself would also match a `<!-- -->`
+// the page shows in code, and let a term like `-` match inside a guard and break it open.
+const GUARD_MARK = '\0'.repeat(EMPHASIS_GUARD.length);
+
 // The common `local@domain.tld` shape. Domain labels are dot-separated so a
 // sentence-ending period is never swallowed into the match. The local part has to
 // read two spellings of the same address, because content is adapter Markdown:
@@ -63,10 +68,12 @@ const TOKEN: Record<ShareCandidateKind | 'term', string> = {
 // review modal recomputes on every change. A left-boundary lookbehind was tried first
 // and dropped: it missed the second of two touching addresses (`a@x.com.b@y.com`) and
 // left runs broken by `* ' \` quadratic.
+// `[^\s@\0]` leaves GUARD_MARK to its own branch: a run of marks that either branch could take
+// would be tried in every split.
 const LOCAL_CHARS = String.raw`A-Za-z0-9._%+\-\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F`;
 const LOCAL_ATOM = String.raw`(?:[${LOCAL_CHARS}]|\\[${LOCAL_CHARS}_*~|'\`])+`;
 const EMAIL = new RegExp(
-  String.raw`(?=(?:${EMPHASIS_GUARD}|[^\s@]){1,128}@)(?<!(?:^|[^\\])(?:\\\\)*\\)${LOCAL_ATOM}(?:(?:[*~|'\`]|${EMPHASIS_GUARD})+${LOCAL_ATOM})*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
+  String.raw`(?=(?:${GUARD_MARK}|[^\s@\0]){1,128}@)(?<!(?:^|[^\\])(?:\\\\)*\\)${LOCAL_ATOM}(?:(?:[*~|'\`]|${GUARD_MARK})+${LOCAL_ATOM})*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
   'g',
 );
 
@@ -109,12 +116,12 @@ const DETECTORS: ReadonlyArray<[ShareCandidateKind, RegExp]> = [
 export function findShareCandidates(conversation: Conversation): ShareCandidate[] {
   const candidates: ShareCandidate[] = [];
   conversation.messages.forEach((message, messageIndex) => {
-    const guards = emphasisGuardOffsets(message.content);
+    const content = replaceEmphasisGuards(message.content, GUARD_MARK);
     for (const [kind, pattern] of DETECTORS) {
-      for (const match of message.content.matchAll(pattern)) {
+      for (const match of content.matchAll(pattern)) {
         const start = match.index;
         const end = start + match[0].length;
-        const text = stripEmphasisGuards(message.content, guards, start, end);
+        const text = match[0].replaceAll(GUARD_MARK, '');
         candidates.push({ kind, text, messageIndex, start, end });
       }
     }
@@ -193,7 +200,8 @@ function maskCandidates(
   let masked = 0;
   const messages: Message[] = conversation.messages.map((message, messageIndex) => {
     const spans = spansByMessage[messageIndex];
-    for (const pattern of termPatterns) spans.push(...termSpans(message.content, pattern));
+    const content = replaceEmphasisGuards(message.content, GUARD_MARK);
+    for (const pattern of termPatterns) spans.push(...termSpans(content, pattern));
     const replaced = replaceSpans(message.content, spans);
     masked += replaced.count;
     return { role: message.role, content: replaced.text };
@@ -284,7 +292,7 @@ const WHITESPACE = /^\s$/;
 // when that `*` run is not empty, after it as well: two runs that could meet would let a
 // failed match try every split of a long backtick run.
 // Emphasis guards are invisible too: one may sit beside a `*` run, and one on each side of it.
-const TERM_GAP_SIDE = `\`*(\\*{0,3})(?:${EMPHASIS_GUARD}\\*{0,3})*(?:(?<=\\*)\`+)?`;
+const TERM_GAP_SIDE = `\`*(\\*{0,3})(?:${GUARD_MARK}\\*{0,3})*(?:(?<=\\*)\`+)?`;
 const TERM_WORD_GAP = `${TERM_GAP_SIDE}\\s+${TERM_GAP_SIDE}`;
 // The four i letters match one another per character: whole-term casing alone cannot reach a
 // mixed form like `Işık` from `ışık` or `IŞIK`, and a Turkish name is often written that way.
@@ -295,11 +303,9 @@ const LATIN_WORD_CHAR = new RegExp(`^${LATIN_WORD_CLASS}$`);
 
 // Every occurrence of one term, overlapping ones included (`아아` twice in `아아아`):
 // the scan restarts one code unit past each match start instead of past its end.
+// `content` holds GUARD_MARK for each emphasis guard.
 function termSpans(content: string, pattern: RegExp): Span[] {
   const spans: Span[] = [];
-  // A guard is not page text: a term like `-` must not match in one and break it open. A word
-  // gap may still swallow a whole one.
-  const inGuard = new Set(emphasisGuardOffsets(content).flatMap((at) => Array.from(EMPHASIS_GUARD, (_, i) => at + i)));
   pattern.lastIndex = 0;
   for (let match = pattern.exec(content); match; match = pattern.exec(content)) {
     // Only the gap's own `*` are delimiters: a `*` the term spells (`int* p` in code) is text.
@@ -309,7 +315,7 @@ function termSpans(content: string, pattern: RegExp): Span[] {
       if (match[g + 1]) gapStars.push([match.indices![g + 1]![0], match[g + 1].length]);
     }
     const end = match.index + match[0].length;
-    if (!inGuard.has(match.index) && !inGuard.has(end - 1)) spans.push({ start: match.index, end, token: TOKEN.term, gapStars });
+    spans.push({ start: match.index, end, token: TOKEN.term, gapStars });
     // Step one code point, not one code unit: under the `u` flag a lastIndex inside a
     // surrogate pair snaps back to the pair's start, so `+ 1` on a match that starts with an
     // emoji or `𠮷` would rematch the same spot forever.

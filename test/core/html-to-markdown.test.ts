@@ -197,13 +197,14 @@ describe('htmlToMarkdown', () => {
       expect(md('<p><em><strong>Note:</strong><code>a*b</code></em></p>')).toBe('***Note:**`a*b`*');
     });
 
-    it('writes one pair of delimiters for emphasis nested in its own kind', () => {
-      expect(md('<p><em>:</em><em><em>)</em>.</em></p>')).toBe('*:*<!-- -->*).*');
-      expect(md('<p><strong>a<em>b<b>c</b></em></strong></p>')).toBe('**a*bc***');
-      // The text on each side of the inner tag now touches, so the literal `<!` is escaped.
-      expect(md('<p><em>a<em>&lt;</em>!-- x --&gt;</em></p>')).toBe('*a\\<!-- x -->*');
-      // An outer element that wraps blocks writes no delimiters itself, so the inner one must.
-      expect(md('<ul><li><strong><p><strong>a</strong></p></strong></li></ul>')).toBe('- **a**');
+    it('writes no guard around emphasis nested in its own kind', () => {
+      // Each of these renders as it is, and would not with a guard.
+      expect(md('<p><em>:</em><em><em>)</em>.</em></p>')).toBe('*:***)*.*');
+      expect(md('<p><em>.<i>a”</i></em><em>✅</em></p>')).toBe('*.*a”***✅*');
+    });
+
+    it('writes no guard after a literal star, which it would turn into a delimiter', () => {
+      expect(md('<p>q *<em><code> x</code></em></p>')).toBe('q **` x`*');
     });
 
     it('separates touching runs unless a parser already splits them where they met', () => {

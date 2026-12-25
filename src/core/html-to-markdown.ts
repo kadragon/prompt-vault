@@ -323,17 +323,17 @@ function asLanguageToken(raw: string): string {
 /**
  * Serialize inline content. `inTable` says the result becomes one GFM table cell,
  * which changes how a code body is escaped — see `escapeCellPipes`.
- * `within` holds the emphasis delimiters already open around these nodes — see `flattenWrappers`.
+ * `guarded` says emphasis guards may be written — see `NESTED_IN_ITS_KIND`.
  */
-function serializeInline(el: Element, inTable = false, within: readonly string[] = []): string {
-  return serializeInlineNodes(Array.from(el.childNodes), inTable, within);
+function serializeInline(el: Element, inTable = false, guarded?: boolean): string {
+  return serializeInlineNodes(Array.from(el.childNodes), inTable, guarded);
 }
 
 // Serialize an explicit list of sibling nodes as inline flow. Split out from
 // serializeInline so a list item can serialize a subset of its children (the
 // inline run between block segments) without re-wrapping them in an element.
-function serializeInlineNodes(nodes: Node[], inTable = false, within: readonly string[] = []): string {
-  const flat = flattenWrappers(nodes, within);
+function serializeInlineNodes(nodes: Node[], inTable = false, guarded = !nodes.some(nestsItsKind)): string {
+  const flat = flattenWrappers(nodes);
   let out = '';
   // Body of a code span that has been read but not yet emitted. Two code spans with
   // nothing visible between them have no two-span spelling in Markdown: `` `k` ``
@@ -342,8 +342,12 @@ function serializeInlineNodes(nodes: Node[], inTable = false, within: readonly s
   // fence on either side fails to close at all). On the page they are one continuous
   // run of code text, so the bodies accumulate here and flush as a single span.
   let codeBody: string | null = null;
+  let endsInText = false;
   const append = (piece: string): void => {
-    out += (needsEmphasisGuard(out, piece) ? EMPHASIS_GUARD : '') + piece;
+    // A `*` the page shows stays unescaped beside a space only: a guard would make it a delimiter.
+    const literalStar = endsInText && /(?<!\\)\*$/.test(out);
+    out += (guarded && !literalStar && needsEmphasisGuard(out, piece) ? EMPHASIS_GUARD : '') + piece;
+    endsInText = false;
   };
   const flushCode = (): void => {
     if (codeBody === null) return;
@@ -375,6 +379,7 @@ function serializeInlineNodes(nodes: Node[], inTable = false, within: readonly s
       if (text === '') continue;
       flushCode();
       append(joinGap(out, text));
+      endsInText = true;
       continue;
     }
     if (node.nodeType !== NODE_ELEMENT) continue;
@@ -383,7 +388,7 @@ function serializeInlineNodes(nodes: Node[], inTable = false, within: readonly s
       codeBody = (codeBody ?? '') + (child.textContent ?? '');
       continue;
     }
-    const chunk = serializeInlineElement(child, inTable, within);
+    const chunk = serializeInlineElement(child, inTable, guarded);
     // An element that renders to nothing (an empty `<strong>`) is transparent: it
     // neither emits anything nor separates two code spans that surround it.
     if (chunk === '') continue;
@@ -410,18 +415,14 @@ function joinGap(out: string, next: string): string {
  * `<span>`, and `<code>k</code><span><code>k</code> x</span>` shows one continuous
  * run of code followed by text; without flattening, the span is opaque and the two
  * spans are emitted back to back as the unreadable `` `k``k` ``.
- *
- * An `<em>` inside an `<em>` is such a wrapper too, whatever sits between them: it changes
- * nothing on the page, and delimiters for both would read as the `**` of bold.
  */
-function flattenWrappers(nodes: Node[], within: readonly string[]): Node[] {
+function flattenWrappers(nodes: Node[]): Node[] {
   const out: Node[] = [];
   for (const node of nodes) {
     if (node.nodeType === NODE_ELEMENT) {
       const el = node as Element;
-      const tag = el.tagName.toLowerCase();
-      if (!MARKUP_INLINE.has(tag) || within.includes(EMPHASIS_DELIMITER[tag])) {
-        out.push(...flattenWrappers(Array.from(el.childNodes), within));
+      if (!MARKUP_INLINE.has(el.tagName.toLowerCase())) {
+        out.push(...flattenWrappers(Array.from(el.childNodes)));
         continue;
       }
     }
@@ -429,8 +430,6 @@ function flattenWrappers(nodes: Node[], within: readonly string[]): Node[] {
   }
   return out;
 }
-
-const EMPHASIS_DELIMITER: Record<string, string> = { strong: '**', b: '**', em: '*', i: '*' };
 
 /**
  * The tags `serializeInlineElement` renders with markup of its own. Everything else
@@ -476,8 +475,8 @@ function lastVisibleChar(nodes: Node[], from: number): string {
 // stay inside the delimiters (`** x**` is not emphasis), but it is still a word gap on the
 // page: `<em>김</em><strong> 철수</strong>` reads `김 철수`, so the space moves outside,
 // `*김* **철수**`, instead of vanishing into `*김***철수**`.
-function emphasis(el: Element, delimiter: string, inTable: boolean, within: readonly string[]): string {
-  const raw = serializeInline(el, inTable, [...within, delimiter]);
+function emphasis(el: Element, delimiter: string, inTable: boolean, guarded: boolean): string {
+  const raw = serializeInline(el, inTable, guarded);
   const body = raw.trim();
   // A body of whitespace alone (`김<strong> </strong>철수`) is still the word gap.
   if (!body) return raw === '' ? '' : ' ';
@@ -487,19 +486,29 @@ function emphasis(el: Element, delimiter: string, inTable: boolean, within: read
   // second can close too, and would pair with what is left of the shared opening run. Splitting
   // that run leaves lengths CommonMark's rule of 3 refuses to pair (`*` with `**`). Only a run
   // past the first inner pair that can both open and close does that.
-  const runs = body.startsWith('*') ? delimiterRuns(body) : [];
+  const runs = guarded && body.startsWith('*') ? delimiterRuns(body) : [];
   const split = runs.slice(2).some((run) => run.twoWay) ? EMPHASIS_GUARD : '';
   return `${before}${delimiter}${split}${body}${delimiter}${after}`;
 }
 
-function serializeInlineElement(el: Element, inTable: boolean, within: readonly string[]): string {
+// Emphasis inside its own kind (`<em>` in `<em>`) already exports as runs a parser may read as
+// the other kind, so no local rule says whether a guard helps. Such inline content is written
+// without any, exactly as it was before guards existed.
+const NESTED_IN_ITS_KIND = ['em em', 'em i', 'i em', 'i i', 'strong strong', 'strong b', 'b strong', 'b b'].join();
+
+function nestsItsKind(node: Node): boolean {
+  return node.nodeType === NODE_ELEMENT && (node as Element).querySelector(NESTED_IN_ITS_KIND) !== null;
+}
+
+function serializeInlineElement(el: Element, inTable: boolean, guarded: boolean): string {
   const tag = el.tagName.toLowerCase();
   switch (tag) {
     case 'strong':
     case 'b':
+      return emphasis(el, '**', inTable, guarded);
     case 'em':
     case 'i':
-      return emphasis(el, EMPHASIS_DELIMITER[tag], inTable, within);
+      return emphasis(el, '*', inTable, guarded);
     // Unreachable in practice — `serializeInlineNodes` intercepts a `<code>` before
     // dispatching here, so it can merge a run of them. Kept so this switch stays the
     // single statement of which tags render markup of their own, which is the
@@ -514,7 +523,7 @@ function serializeInlineElement(el: Element, inTable: boolean, within: readonly 
       // destination-less `img` case escapes its alt. Unescaped it leaks whatever the
       // URL holds into the document: a `|` splits the table row the link sits in, and
       // a `[`/`]` or a backtick corrupts the markup around it.
-      const text = serializeInline(el, inTable, within).trim() || escapeMarkdownText(href);
+      const text = serializeInline(el, inTable, guarded).trim() || escapeMarkdownText(href);
       return href ? `[${text}](${linkDestination(href, inTable)})` : text;
     }
     case 'img': {
@@ -544,7 +553,7 @@ function serializeInlineElement(el: Element, inTable: boolean, within: readonly 
     // Inline wrappers (span, etc.) and block elements that slipped into inline
     // context: recurse so their text survives.
     default:
-      return serializeInline(el, inTable, within);
+      return serializeInline(el, inTable, guarded);
   }
 }
 
