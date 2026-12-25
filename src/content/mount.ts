@@ -297,14 +297,14 @@ export function createButtons(
   // Shown only when the user keeps the bulk icon enabled AND the page's adapter actually
   // implements the bulk track — a provider that lists no conversations (Claude today) would
   // otherwise show the icon and answer a click with BULK_UNSUPPORTED_MESSAGE, advertising a
-  // feature it does not have. `openBulkExport` still re-checks the same members, since it is
+  // feature it does not have. `openBulkTrack` still re-checks the same members, since it is
   // reachable independently of this render.
   if (cachedSettings.bulk && bulkSupported) {
     const bulkSpec: ButtonSpec = {
       label: DOWNLOAD_BULK_LABEL,
       ariaLabel: DOWNLOAD_BULK_ARIA_LABEL,
       icon: bulkIcon,
-      onClick: () => openBulkExport(doc),
+      onClick: () => openBulkTrack(doc, pickAdapter, historyTrack),
     };
     container.appendChild(createButton(doc, placement, bulkSpec, buttonClass));
   }
@@ -326,7 +326,9 @@ export function createProjectTrigger(
   buttonClass?: string,
   ariaLabel: string = DOWNLOAD_PROJECT_BULK_ARIA_LABEL,
 ): HTMLDivElement {
-  return createBulkTrigger(doc, placement, buttonClass, 'project', ariaLabel, () => openProjectBulkExport(doc));
+  return createBulkTrigger(doc, placement, buttonClass, 'project', ariaLabel, () =>
+    openBulkTrack(doc, pickProjectAdapter, projectTrack),
+  );
 }
 
 /**
@@ -341,7 +343,7 @@ export function createRecentsTrigger(
   buttonClass?: string,
 ): HTMLDivElement {
   return createBulkTrigger(doc, placement, buttonClass, 'recents', DOWNLOAD_RECENTS_BULK_ARIA_LABEL, () =>
-    openRecentsBulkExport(doc),
+    openBulkTrack(doc, pickRecentsAdapter, recentsTrack),
   );
 }
 
@@ -468,27 +470,38 @@ async function runExport(container: HTMLDivElement, action: ExportFormat | 'shar
 }
 
 /**
- * Open the bulk-export selection panel for the current conversation page, wired to the
- * adapter's history-sidebar enumeration and cross-conversation navigation. Fail-loud
- * (AGENTS.md #4): if the adapter cannot list or open conversations, surface a visible
- * message instead of an empty panel. Blocked while a single export is in flight.
+ * Open the bulk-export selection panel for the page the click happened on. Fail-loud
+ * (AGENTS.md #4): with no adapter for the current URL, or an adapter that cannot list or
+ * open conversations on this track, surface a visible message instead of an empty panel.
+ * Blocked while a single export is in flight.
  */
-function openBulkExport(doc: Document): void {
+function openBulkTrack(
+  doc: Document,
+  pick: (url: string) => ConversationAdapter | null,
+  trackFor: (doc: Document, adapter: ConversationAdapter) => BulkTrack | null,
+): void {
   if (exportInFlight) return;
-  const adapter = pickAdapter(location.href);
+  const adapter = pick(location.href);
   if (!adapter) {
     alert(EXPORT_NO_ADAPTER_MESSAGE);
     return;
   }
-  // Bulk needs both sidebar enumeration and cross-conversation navigation; a provider
-  // that implements neither cannot be bulk-exported. Call through `adapter.` (rather
-  // than destructuring the methods) so they keep their `this` binding.
-  if (!adapter.listConversations || !adapter.openConversation) {
+  const track = trackFor(doc, adapter);
+  if (!track) {
     alert(BULK_UNSUPPORTED_MESSAGE);
     return;
   }
+  driveBulkPanel(doc, adapter, track);
+}
 
-  driveBulkPanel(doc, adapter, {
+// Each track below needs both enumeration and navigation; it is null for a provider that
+// lacks either. Members are called through `adapter.` (rather than destructured) so they
+// keep their `this` binding.
+
+/** The history sidebar beside an open conversation. */
+function historyTrack(doc: Document, adapter: ConversationAdapter): BulkTrack | null {
+  if (!adapter.listConversations || !adapter.openConversation) return null;
+  return {
     list: () => adapter.listConversations!(doc),
     open: (url) => adapter.openConversation!(url),
     // Return the user to the conversation they started from once the batch settles.
@@ -510,27 +523,13 @@ function openBulkExport(doc: Document): void {
       : undefined,
     // A sidebar that never lists part of the account (Gemini's notebook chats) says so.
     notice: adapter.bulkHistoryNotice,
-  });
+  };
 }
 
-/**
- * Open the same selection panel for a Project home page, wired to the adapter's
- * project-list enumeration and project-conversation navigation. Fail-loud like
- * `openBulkExport`. After the batch the user is returned to the project home.
- */
-function openProjectBulkExport(doc: Document): void {
-  if (exportInFlight) return;
-  const adapter = pickProjectAdapter(location.href);
-  if (!adapter) {
-    alert(EXPORT_NO_ADAPTER_MESSAGE);
-    return;
-  }
-  if (!adapter.listProjectConversations || !adapter.openProjectConversation) {
-    alert(BULK_UNSUPPORTED_MESSAGE);
-    return;
-  }
-
-  driveBulkPanel(doc, adapter, {
+/** A Project home page. After the batch the user is returned to the project home. */
+function projectTrack(doc: Document, adapter: ConversationAdapter): BulkTrack | null {
+  if (!adapter.listProjectConversations || !adapter.openProjectConversation) return null;
+  return {
     list: () => adapter.listProjectConversations!(doc),
     open: (url) => adapter.openProjectConversation!(url),
     // Navigate back to the project the run started from (`startUrl`); best-effort, so a
@@ -543,29 +542,18 @@ function openProjectBulkExport(doc: Document): void {
     loadMore: adapter.loadMoreProjectConversations
       ? (onProgress) => adapter.loadMoreProjectConversations!(doc, { onProgress })
       : undefined,
-  });
+  };
 }
 
 /**
- * Open the same selection panel on a provider's full-history page, wired to the adapter's
- * recents enumeration and navigation. Fail-loud like `openBulkExport`. After the batch the user
- * is returned to the history page. Separate from `openBulkExport` because the history sidebar
- * and the history PAGE are different DOM surfaces with different navigation: the sidebar track
- * opens conversations from a persistent aside, this one returns to `/recents` between members.
+ * A provider's full-history page. After the batch the user is returned to the history page.
+ * Separate from `historyTrack` because the history sidebar and the history PAGE are different
+ * DOM surfaces with different navigation: the sidebar track opens conversations from a
+ * persistent aside, this one returns to `/recents` between members.
  */
-function openRecentsBulkExport(doc: Document): void {
-  if (exportInFlight) return;
-  const adapter = pickRecentsAdapter(location.href);
-  if (!adapter) {
-    alert(EXPORT_NO_ADAPTER_MESSAGE);
-    return;
-  }
-  if (!adapter.listRecentsConversations || !adapter.openRecentsConversation) {
-    alert(BULK_UNSUPPORTED_MESSAGE);
-    return;
-  }
-
-  driveBulkPanel(doc, adapter, {
+function recentsTrack(doc: Document, adapter: ConversationAdapter): BulkTrack | null {
+  if (!adapter.listRecentsConversations || !adapter.openRecentsConversation) return null;
+  return {
     list: () => adapter.listRecentsConversations!(doc),
     open: (url) => adapter.openRecentsConversation!(url),
     // Back to the history page the run started from; best-effort, so a provider without it is fine.
@@ -577,7 +565,7 @@ function openRecentsBulkExport(doc: Document): void {
     loadMore: adapter.loadMoreRecentsConversations
       ? (onProgress, onIncomplete) => adapter.loadMoreRecentsConversations!(doc, { onProgress, onIncomplete })
       : undefined,
-  });
+  };
 }
 
 /** The track-specific pieces the shared bulk driver needs (enumerate / open / return). */
@@ -702,10 +690,8 @@ function syncConversationButtons(doc: Document, href: string, allowOverlayFallba
     return;
   }
 
-  // Bulk export needs BOTH members — the same pair `openBulkExport` requires — so an
-  // adapter implementing only one never gets the icon.
-  const bulkSupported =
-    typeof adapter?.listConversations === 'function' && typeof adapter?.openConversation === 'function';
+  // An adapter that could not serve the click never gets the icon.
+  const bulkSupported = adapter !== null && historyTrack(doc, adapter) !== null;
 
   syncToolbar(doc, allowOverlayFallback, {
     track: 'conversation',

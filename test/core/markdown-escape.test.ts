@@ -1,5 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { escapeMarkdownBlock, escapeMarkdownText } from '../../src/core/markdown-escape';
+import { escapeMarkdownBlock, escapeMarkdownText, splitEmphasisGuards } from '../../src/core/markdown-escape';
+
+describe('splitEmphasisGuards', () => {
+  it('keeps a file name that spells a guard, and is not misled by a backtick in one', () => {
+    for (const title of ['it`s', 'a ``` b']) {
+      const marker = `[File: draft<!-- -->final.txt]\n\n[Artifact: ${title} (MD)]`;
+      const rest = '\n\n```\nx\n```\n\n`c`';
+      expect(splitEmphasisGuards(`${marker}\n\n**a:**<!-- -->b${rest}`).text).toBe(`${marker}\n\n**a:**b${rest}`);
+    }
+  });
+
+  it('keeps one in a code block that holds blank lines, in a list or not', () => {
+    const block = '- item\n\n  ```js\n  *<!-- -->*\n\n  *<!-- -->*\n  ```\n\n```\n```\n\n````\n```\n\n*<!-- -->*\n````';
+    expect(splitEmphasisGuards(`${block}\n\n이<!-- -->**“a”**`).text).toBe(`${block}\n\n이**“a”**`);
+  });
+});
 
 describe('escapeMarkdownText', () => {
   describe('backslash', () => {
@@ -17,6 +32,13 @@ describe('escapeMarkdownText', () => {
     it('escapes a Windows path backslash', () => {
       expect(escapeMarkdownText('C:\\path')).toBe('C:\\\\path');
     });
+  });
+
+  it('escapes the opening of a literal comment or declaration, which would hide the text after it', () => {
+    expect(escapeMarkdownText('a <!-- --> b')).toBe('a \\<!-- --> b');
+    expect(escapeMarkdownText('a < b <!DOCTYPE html>')).toBe('a < b \\<!DOCTYPE html>');
+    expect(escapeMarkdownText('a <', false, ' ', '!')).toBe('a \\<');
+    expect(escapeMarkdownText('a < ! b <br>')).toBe('a < ! b <br>');
   });
 
   describe('inline structure characters', () => {

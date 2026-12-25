@@ -23,11 +23,93 @@
 //     `*`, `+` (all three CommonMark bullet markers), and an ordered-list marker
 //     `\d+.` / `\d+)` that is actually followed by whitespace or end-of-run (so a
 //     decimal like `1.23` is left alone)
+//   - the `<` of a literal `<!`, which opens a comment or declaration: a reader would hide the
+//     text up to the next `>`, and an EMPHASIS_GUARD later in the paragraph supplies one
 //
 // `atLineStart` matters because inline serialization escapes each text node
 // independently: a run after an inline element (`**bold** - x`) is NOT at a line
 // start, so its leading `-` must not be treated as a bullet. Callers pass true
 // only for text that genuinely begins a line/heading.
+
+/**
+ * An empty HTML comment the serializer puts between an emphasis delimiter and a letter.
+ * CommonMark cannot close `**“단어”**` before `를` (nor open one after a letter), because
+ * the delimiter then sits between punctuation and a letter. The comment's `<` and `>` are
+ * punctuation to the parser and nothing to the reader, so the emphasis renders and the
+ * visible text stays the page's own.
+ */
+export const EMPHASIS_GUARD = '<!-- -->';
+
+/** Whether a `*` run at the junction of two emitted pieces needs an EMPHASIS_GUARD there. */
+export function needsEmphasisGuard(before: string, after: string): boolean {
+  let end = before.length;
+  while (before[end - 1] === '*') end--;
+  let slashes = 0;
+  while (before[end - 1 - slashes] === '\\') slashes++;
+  // An escaped star is page text, not the start of the delimiter run behind it.
+  if (end < before.length && slashes % 2 === 1) end++;
+  const start = /^\**/.exec(after)![0].length;
+  // Two code units hold one whole code point: half an emoji classifies as nothing.
+  const left = [...before.slice(Math.max(0, end - 2), end)].at(-1) ?? ' ';
+  const right = [...after.slice(start, start + 2)][0] ?? ' ';
+  const closing = before.length - end;
+  const opening = start;
+  // Two touching runs (`**a****b**`) read as one, which a parser need not split where they met.
+  // It does for a single and a double one with nothing nested in the second (`**a***b*`).
+  if (closing > 0 && opening > 0 && !(closing + opening === 3 && /^\*+[^*]*\*+$/.test(after))) return true;
+  return (closing > 0 && isEdge(left) && !isBoundary(right)) || (opening > 0 && isEdge(right) && !isBoundary(left));
+}
+
+// CommonMark 0.31 counts symbols (`✅`, `₩`) as punctuation and earlier versions do not. Take
+// the stricter reading on each side, so the emphasis renders under both.
+function isEdge(ch: string): boolean {
+  return isPunctuation(ch) || /\p{S}/u.test(ch);
+}
+
+function isBoundary(ch: string): boolean {
+  return isWhitespace(ch) || isPunctuation(ch);
+}
+
+// Escapes and code are consumed whole, so the page's own `<!-- -->` stays: it is behind a
+// backslash, inside code, or, in a file name an adapter wrote as it is, not beside a `*` run as
+// every guard is. A fenced block starts a line and may hold blank lines. An inline span may not
+// hold one, so a stray backtick run in such a name reaches no further than its own paragraph.
+const TOKEN_SCAN =
+  /\\[\s\S]|(?=`{3})(?<=^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*)(`{3,})[^`\n]*(?:\n[\s\S]*?)??\n[ \t>]*\1(?!`)|(`+)(?!`)(?:(?!\n\s*\n)[\s\S])*?(?<!`)\2(?!`)|`+|(?<=\*)<!-- -->|<!-- -->(?=\*)|\*+/gm;
+
+/**
+ * Every `*` run a parser reads as a delimiter: not an escaped `*`, and not one inside code.
+ * `twoWay` marks a run that may both open and close: no space beside it, and not punctuation on
+ * one side only. A symbol counts as either, since CommonMark versions disagree on it.
+ */
+export function delimiterRuns(markdown: string): Array<{ twoWay: boolean }> {
+  return [...markdown.matchAll(TOKEN_SCAN)]
+    .filter(([token]) => token[0] === '*')
+    .map(({ 0: run, index }) => {
+      const end = index + run.length;
+      const left = [...markdown.slice(Math.max(0, index - 2), index)].at(-1) ?? ' ';
+      const right = [...markdown.slice(end, end + 2)][0] ?? ' ';
+      const oneSided = (isPunctuation(left) && !isEdge(right)) || (isPunctuation(right) && !isEdge(left));
+      return { twoWay: !isWhitespace(left) && !isWhitespace(right) && !oneSided };
+    });
+}
+
+/**
+ * `markdown` without its emphasis guards, for a reader that is no CommonMark parser, and where in
+ * that text each one stood. The same characters written by the page itself stay — see TOKEN_SCAN.
+ */
+export function splitEmphasisGuards(markdown: string): { text: string; guards: number[] } {
+  let text = '';
+  let from = 0;
+  const guards: number[] = [];
+  for (const { 0: token, index } of markdown.matchAll(TOKEN_SCAN)) {
+    if (token !== EMPHASIS_GUARD) continue;
+    text += markdown.slice(from, index);
+    from = index + token.length;
+    guards.push(text.length);
+  }
+  return { text: text + markdown.slice(from), guards };
+}
 
 /**
  * Backslash-escape Markdown-significant characters in plain source text.
@@ -102,7 +184,7 @@ function escapeBlockLine(line: string): string {
 
 // Single left-to-right scan over the ORIGINAL text so the backslashes we add
 // never perturb the neighbor lookups used for flanking classification. Escapes
-// `\`, `` ` ``, `[`, `]`, `|` unconditionally and `*`/`_`/`~` runs when flanking.
+// `\`, `` ` ``, `[`, `]`, `|` and the `<` of `<!` unconditionally and `*`/`_`/`~` runs when flanking.
 // Backslash is handled by the same branch, so it is always escaped as it is
 // read — no separate char is ever escaped ahead of its own backslash.
 function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
@@ -110,7 +192,14 @@ function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
-    if (ch === '\\' || ch === '`' || ch === '[' || ch === ']' || ch === '|') {
+    if (
+      ch === '\\' ||
+      ch === '`' ||
+      ch === '[' ||
+      ch === ']' ||
+      ch === '|' ||
+      (ch === '<' && (text[i + 1] ?? nextChar) === '!')
+    ) {
       out += `\\${ch}`;
       i++;
       continue;

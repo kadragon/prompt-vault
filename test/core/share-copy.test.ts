@@ -140,6 +140,7 @@ describe('findShareCandidates', () => {
     ['an intraword-delimiter run', 'a*'.repeat(100_000)],
     ['an escape run', 'a\\_'.repeat(66_000)],
     ["an apostrophe run", "a'".repeat(100_000)],
+    ['a run of emphasis guards', 'a<!-- -->'.repeat(22_000)],
   ])('scans a long @-less run of %s in linear time', (_label, blob) => {
     // An unbounded local part retried at every offset made these quadratic: 40k chars took
     // ~2.6 s per call (200k: ~44 s), and the modal recomputes on every checkbox or term change.
@@ -646,5 +647,69 @@ describe('createShareCopy', () => {
     expect(md).toContain('[EMAIL]');
     expect(md).toContain('[PHONE]');
     expect(md).toContain('[REDACTED]');
+  });
+});
+
+describe('emphasis guards in the share copy', () => {
+  function prose(html: string): string {
+    const container = new Window().document.createElement('div');
+    container.innerHTML = html;
+    return htmlToMarkdown(container as unknown as Element);
+  }
+
+  it('masks a term beside a guard and keeps the guard', () => {
+    const content = prose('<p><strong>“김철수”</strong>는</p>');
+    expect(share(content, { manualTerms: ['김철수'] })).toBe('**“[REDACTED]”**<!-- -->는');
+  });
+
+  it('masks a whole email whose local part holds a guard', () => {
+    for (const html of ['<p><strong>john.</strong>doe@x.io</p>', '<p>john<em>.d</em>oe@x.io</p>']) {
+      const content = prose(html);
+      expect(content).toContain('<!-- -->');
+      expect(createShareCopyWithCount(single(content), { excluded: [], manualTerms: [], neutralTitle: NEUTRAL }).masked).toBe(1);
+      expect(share(content)).not.toMatch(/john|oe/);
+      expect(texts(content)[0]).not.toContain('<!--');
+    }
+  });
+
+  it('leaves the guard out of a candidate that starts inside a code span', () => {
+    const content = prose('<p><strong><code>kim</code></strong>john<code>.a@x.io</code></p>');
+    expect(content).toBe('**`kim`**<!-- -->john`.a@x.io`');
+    expect(texts(content)).toEqual(['kim`**john`.a@x.io']);
+  });
+
+  it('never matches a term inside a guard, but still matches the same text on the page', () => {
+    const content = prose('<p><strong>a-b!</strong>c <code>&lt;!-- --&gt;</code></p>');
+    expect(share(content, { manualTerms: ['-'] })).toBe(
+      '**a[REDACTED]b!**<!-- -->c `<![REDACTED][REDACTED] [REDACTED][REDACTED]>`',
+    );
+  });
+
+  it('drops a guard with the emphasis it guarded', () => {
+    const before = prose('<p>님<em><code>김 </code></em>철수</p>');
+    expect(before).toBe('님<!-- -->*`김 `*<!-- -->철수');
+    expect(share(before, { manualTerms: ['김 철수'] })).toBe('님[REDACTED]');
+    const after = prose('<p>김<em><code> 철수</code></em>님</p>');
+    expect(after).toBe('김<!-- -->*` 철수`*<!-- -->님');
+    expect(share(after, { manualTerms: ['김 철수'] })).toBe('[REDACTED]님');
+  });
+
+  it('does not step over the same characters when the page shows them in code', () => {
+    const email = prose('<p><strong>“a”</strong>b <code>foo&lt;!-- --&gt;bar@x.io</code></p>');
+    expect(share(email)).toBe('**“a”**<!-- -->b `foo<!-- -->[EMAIL]`');
+    const term = prose('<p><code>foo&lt;!-- --&gt; bar</code></p>');
+    expect(share(term, { manualTerms: ['foo bar'] })).toBe(term);
+  });
+
+  it('masks a term whose word gap holds a guard', () => {
+    const closing = prose('<p><strong><code>홍 </code></strong>길동</p>');
+    expect(closing).toBe('**`홍 `**<!-- -->길동');
+    expect(share(closing, { manualTerms: ['홍 길동'] })).toContain('[REDACTED]');
+    const between = prose('<p><em>홍</em><em><code> 길동</code></em></p>');
+    expect(between).toBe('*홍*<!-- -->*` 길동`*');
+    expect(share(between, { manualTerms: ['홍 길동'] })).not.toMatch(/홍|길동/);
+    const both = prose('<p>홍<strong><em><code> 길동</code></em>와<em>“나”</em></strong></p>');
+    expect(both).toBe('홍<!-- -->**<!-- -->*` 길동`*<!-- -->와<!-- -->*“나”***');
+    expect(share(both, { manualTerms: ['홍 길동'] })).not.toMatch(/홍|길동/);
   });
 });

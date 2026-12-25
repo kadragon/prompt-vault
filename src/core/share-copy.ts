@@ -6,10 +6,11 @@
 // here may claim the result is anonymized.
 
 import type { Conversation, Message } from './conversation';
+import { EMPHASIS_GUARD, splitEmphasisGuards } from './markdown-escape';
 
 export type ShareCandidateKind = 'email' | 'phone';
 
-/** A detected value in one message's `content`, as a half-open `[start, end)` span. */
+/** A detected value in one message's `content` without its emphasis guards, as a half-open `[start, end)` span. */
 export interface ShareCandidate {
   kind: ShareCandidateKind;
   text: string;
@@ -107,8 +108,9 @@ const DETECTORS: ReadonlyArray<[ShareCandidateKind, RegExp]> = [
 export function findShareCandidates(conversation: Conversation): ShareCandidate[] {
   const candidates: ShareCandidate[] = [];
   conversation.messages.forEach((message, messageIndex) => {
+    const { text: content } = splitEmphasisGuards(message.content);
     for (const [kind, pattern] of DETECTORS) {
-      for (const match of message.content.matchAll(pattern)) {
+      for (const match of content.matchAll(pattern)) {
         const start = match.index;
         candidates.push({ kind, text: match[0], messageIndex, start, end: start + match[0].length });
       }
@@ -188,8 +190,9 @@ function maskCandidates(
   let masked = 0;
   const messages: Message[] = conversation.messages.map((message, messageIndex) => {
     const spans = spansByMessage[messageIndex];
-    for (const pattern of termPatterns) spans.push(...termSpans(message.content, pattern));
-    const replaced = replaceSpans(message.content, spans);
+    const { text: content, guards } = splitEmphasisGuards(message.content);
+    for (const pattern of termPatterns) spans.push(...termSpans(content, pattern));
+    const replaced = replaceSpans(content, spans, guards);
     masked += replaced.count;
     return { role: message.role, content: replaced.text };
   });
@@ -344,7 +347,10 @@ function escapeRegExp(text: string): string {
 // touches the span's other side within the same code span, against its backtick, goes with
 // it instead (`` `*김* 철수` ``), since half a literal wrapper is the same stray `*` to a
 // reader. A twin anywhere else may be an operator (`` `x = a *b* c` ``) and stays.
-function replaceSpans(content: string, spans: Span[]): { text: string; count: number } {
+// Every rule here reads the text without its emphasis guards. `guards` says where they were, and
+// one goes back only between two characters that both stay: beside a token's bracket, which is
+// punctuation, a `*` run needs none.
+function replaceSpans(content: string, spans: Span[], guards: readonly number[]): { text: string; count: number } {
   const merged: Array<Omit<Span, 'gapStars'> & { stars: Map<number, number> }> = [];
   for (const span of [...spans].sort((a, b) => a.start - b.start || b.end - a.end)) {
     const last = merged.at(-1);
@@ -357,6 +363,17 @@ function replaceSpans(content: string, spans: Span[]): { text: string; count: nu
   const code = codeRanges(content);
   let out = '';
   let cursor = 0;
+  let guard = 0;
+  const kept = (from: number, to: number): string => {
+    let text = '';
+    let at = from;
+    for (; guards[guard] < to; guard++) {
+      if (guards[guard] <= from) continue;
+      text += content.slice(at, guards[guard]) + EMPHASIS_GUARD;
+      at = guards[guard];
+    }
+    return text + content.slice(at, to);
+  };
   for (let i = 0; i < merged.length; ) {
     let j = i;
     while (merged[j + 1]?.start === merged[j].end) j++;
@@ -532,12 +549,12 @@ function replaceSpans(content: string, spans: Span[]): { text: string; count: nu
       }
     }
 
-    out += content.slice(cursor, head) + fenceBefore + '*'.repeat(openers) + run.map((span) => span.token).join('');
+    out += kept(cursor, head) + fenceBefore + '*'.repeat(openers) + run.map((span) => span.token).join('');
     out += '*'.repeat(closers) + fenceAfter;
     cursor = tail;
     i = j + 1;
   }
-  return { text: out + content.slice(cursor), count: merged.length };
+  return { text: out + kept(cursor, content.length), count: merged.length };
 }
 
 // Openers minus closers a run of touching spans swallowed, or null when re-emitting them is

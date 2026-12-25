@@ -218,11 +218,11 @@ describe('inline formatting', () => {
     expect(runs(markdown)).toEqual([{ text: 'a ', ...outer }, { text: 'b', ...inner }]);
   });
 
-  // Two adjacent elements with the SAME tag merge into an even-width run, which a
-  // width-matching closer would step over entirely.
+  // Two adjacent elements with the SAME tag merge into an even-width run once the guard
+  // between them is dropped, which a width-matching closer would step over entirely.
   it.each([
-    ['<p><strong>a</strong><strong>b</strong></p>', '**a****b**', { bold: true }],
-    ['<p><em>a</em><em>b</em></p>', '*a**b*', { italics: true }],
+    ['<p><strong>a</strong><strong>b</strong></p>', '**a**<!-- -->**b**', { bold: true }],
+    ['<p><em>a</em><em>b</em></p>', '*a*<!-- -->*b*', { italics: true }],
   ])('splits the merged run of two adjacent %s elements', (html, source, marks) => {
     const markdown = md(html);
     expect(markdown).toBe(source);
@@ -657,5 +657,25 @@ describe('list, table and atom edge shapes', () => {
   it('treats an asterisk in an image alt inside bold text as content', () => {
     // An empty src is an image but not a link, so only the image atom shields the `*`.
     expect(runs('**a ![x*y]() b**')).toEqual([{ text: 'a x*y b', bold: true }]);
+  });
+});
+
+describe('emphasis guards', () => {
+  it('draws the text as the page showed it', () => {
+    expect(runs(md('<p>이<strong>“단어”</strong>를</p>'))).toEqual([
+      { text: '이' },
+      { text: '“단어”', bold: true },
+      { text: '를' },
+    ]);
+  });
+
+  it('finds the guard past a literal backtick that touches a code span', () => {
+    const page = '<p>백틱`<code>x</code>는 <strong>“단어”</strong>를 <code>y</code></p>';
+    expect(allText(render(md(page)))).toBe('백틱`x는 “단어”를 y');
+  });
+
+  it('keeps an empty comment the page itself showed, in prose and in code', () => {
+    const page = '<p>&lt;!-- --&gt; <code>&lt;!-- --&gt;</code></p><pre><code>&lt;!-- --&gt;</code></pre>';
+    expect(allText(render(md(page)))).toBe('<!-- --> <!-- --><!-- -->');
   });
 });

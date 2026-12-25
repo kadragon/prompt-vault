@@ -11,7 +11,6 @@
 // internally.
 
 import pdfMake from 'pdfmake/build/pdfmake';
-import type { TFontDictionary } from 'pdfmake/interfaces';
 import {
   CJK_BOLD_VFS_KEY,
   CJK_VFS_KEY,
@@ -23,62 +22,42 @@ import {
 import { PDF_CJK_FONT, PDF_FONT, pdfFilename, preparePdf } from '../export/pdf';
 import type { Conversation } from '../core/conversation';
 
-// Register the font once per page. pdfmake accumulates vfs/font entries globally, so
-// guard against re-registering on repeated PDF exports. The guard is the in-flight
-// promise, not a boolean: reading the faces is now asynchronous, so two exports started
-// back to back would otherwise both fetch. A failed load is not cached — clearing the
-// slot lets the next export retry rather than repeating the first failure forever.
-let registration: Promise<void> | null = null;
-// The CJK faces get their own slot, filled only by the first document that routes a
-// character to them: a Korean or English export never reads their ~7.8 MB.
-let cjkRegistration: Promise<void> | null = null;
-
-function ensureFontsRegistered(): Promise<void> {
-  registration ??= registerFonts().catch((error: unknown) => {
-    registration = null;
-    throw error;
-  });
-  return registration;
-}
-
-function ensureCjkFontsRegistered(): Promise<void> {
-  cjkRegistration ??= registerCjkFonts().catch((error: unknown) => {
-    cjkRegistration = null;
-    throw error;
-  });
-  return cjkRegistration;
-}
-
-async function registerCjkFonts(): Promise<void> {
-  pdfMake.addVirtualFileSystem(await loadCjkVfs());
-  // Same four-slot shape as Jetendard: real Bold for bold runs, italics on upright faces.
-  pdfMake.addFonts({
-    [PDF_CJK_FONT]: {
-      normal: CJK_VFS_KEY,
-      bold: CJK_BOLD_VFS_KEY,
-      italics: CJK_VFS_KEY,
-      bolditalics: CJK_BOLD_VFS_KEY,
-    },
-  });
-}
-
-async function registerFonts(): Promise<void> {
-  pdfMake.addVirtualFileSystem(await loadJetendardVfs());
-  // pdfmake requires all four style slots. We ship two weights: the bold slots carry
-  // the real Bold face (a `**strong**` run has to LOOK bold, and pdfmake does no
-  // synthetic bolding), while the italic slots fall back to their same-weight upright
-  // face — the serializer's `*em*` runs then read as unemphasized rather than as a
-  // missing-font failure.
-  const fonts: TFontDictionary = {
-    [PDF_FONT]: {
-      normal: JETENDARD_VFS_KEY,
-      bold: JETENDARD_BOLD_VFS_KEY,
-      italics: JETENDARD_VFS_KEY,
-      bolditalics: JETENDARD_BOLD_VFS_KEY,
-    },
+/**
+ * A font family that registers with pdfmake on first use, once per page. pdfmake
+ * accumulates vfs/font entries globally, so guard against re-registering on repeated PDF
+ * exports. The guard is the in-flight promise, not a boolean: reading the faces is
+ * asynchronous, so two exports started back to back would otherwise both fetch. A failed
+ * load is not cached — clearing the slot lets the next export retry rather than repeating
+ * the first failure forever.
+ *
+ * pdfmake requires all four style slots. Each family ships two weights: the bold slots
+ * carry the real Bold face (a `**strong**` run has to LOOK bold, and pdfmake does no
+ * synthetic bolding), while the italic slots fall back to their same-weight upright face —
+ * the serializer's `*em*` runs then read as unemphasized rather than as a missing-font
+ * failure.
+ */
+function fontFamily(
+  name: string,
+  load: () => Promise<Record<string, string>>,
+  regular: string,
+  bold: string,
+): () => Promise<void> {
+  let registration: Promise<void> | null = null;
+  const register = async (): Promise<void> => {
+    pdfMake.addVirtualFileSystem(await load());
+    pdfMake.addFonts({ [name]: { normal: regular, bold, italics: regular, bolditalics: bold } });
   };
-  pdfMake.addFonts(fonts);
+  return () =>
+    (registration ??= register().catch((error: unknown) => {
+      registration = null;
+      throw error;
+    }));
 }
+
+const ensureJetendard = fontFamily(PDF_FONT, loadJetendardVfs, JETENDARD_VFS_KEY, JETENDARD_BOLD_VFS_KEY);
+// Awaited only by a document that routes a character to these faces: a Korean or English
+// export never reads their ~7.8 MB.
+const ensureCjk = fontFamily(PDF_CJK_FONT, loadCjkVfs, CJK_VFS_KEY, CJK_BOLD_VFS_KEY);
 
 /**
  * Build a PDF from the conversation and download it directly — no print dialog
@@ -91,9 +70,9 @@ async function registerFonts(): Promise<void> {
  * than no PDF, as long as the user is told.
  */
 export async function downloadPdf(conversation: Conversation, now: Date): Promise<string[]> {
-  await ensureFontsRegistered();
+  await ensureJetendard();
   const { definition, needsCjk, unsupported } = preparePdf(conversation);
-  if (needsCjk) await ensureCjkFontsRegistered();
+  if (needsCjk) await ensureCjk();
   await pdfMake.createPdf(definition).download(pdfFilename(conversation, now));
   return unsupported;
 }

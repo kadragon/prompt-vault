@@ -37,6 +37,13 @@ describe('toHtml', () => {
     expect(out).toContain('<h1>&lt;b&gt;A &amp; B&lt;/b&gt;</h1>');
   });
 
+  it('leaves out the emphasis guards the Markdown export needs', () => {
+    const content = '**“단어”**<!-- -->를 \\<!-- --> `<!-- -->`\n\n```html\n<!-- -->\n```';
+    expect(toHtml(conversation({ messages: [{ role: 'assistant', content }] }))).toContain(
+      '<pre>**“단어”**를 \\&lt;!-- --&gt; `&lt;!-- --&gt;`\n\n```html\n&lt;!-- --&gt;\n```</pre>',
+    );
+  });
+
   it('shows Markdown content verbatim (faithful source view — not rendered)', () => {
     const out = toHtml(conversation({ messages: [{ role: 'assistant', content: '**bold** and `code`' }] }));
     expect(out).toContain('<pre>**bold** and `code`</pre>');

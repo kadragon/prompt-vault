@@ -60,7 +60,9 @@ import an exporter. The `Conversation` model is the single contract between scra
 - `src/export/markdown-pdf.ts` — Markdown → pdfmake content nodes, split out of `pdf.ts` so the
   document shell (font, styles, role sections) and the Markdown grammar it renders stay separately
   testable. The grammar it parses is exactly what `src/core/html-to-markdown.ts` emits; the two are
-  pinned together by tests driven through the real serializer.
+  pinned together by tests driven through the real serializer. The serializer's emphasis guards
+  (`<!-- -->`, `src/core/markdown-escape.ts`) exist for CommonMark readers of the Markdown and JSON
+  exports; the PDF and HTML exporters drop them.
 - `src/content/` — content-script entry: pick the adapter whose `matches()` is true, mount the
   download button, wire it to the exporters.
 - `manifest.json` — MV3. `content_scripts.matches` lists only supported hosts and is the *only*
