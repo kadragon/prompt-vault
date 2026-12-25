@@ -14,6 +14,10 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
+      # Pinned to the Unicode 17.0.0 data that scripts/pdf-charmap-rule.mjs requires.
+      # A bump moves the PDF fallback baseline, which needs the version guard, mappings
+      # and generated tables updated together (see docs/runbook.md).
+      - dependency-name: regenerate-unicode-properties
     groups:
       # Collapse every dependency bump, major included, into one PR per
       # ecosystem to keep review noise low.
