@@ -671,6 +671,12 @@ describe('emphasis guards in the share copy', () => {
     }
   });
 
+  it('leaves the guard out of a candidate that starts inside a code span', () => {
+    const content = prose('<p><strong><code>kim</code></strong>john<code>.a@x.io</code></p>');
+    expect(content).toBe('**`kim`**<!-- -->john`.a@x.io`');
+    expect(texts(content)).toEqual(['kim`**john`.a@x.io']);
+  });
+
   it('never matches a term inside a guard, but still matches the same text on the page', () => {
     const content = prose('<p><strong>a-b!</strong>c <code>&lt;!-- --&gt;</code></p>');
     expect(share(content, { manualTerms: ['-'] })).toBe(

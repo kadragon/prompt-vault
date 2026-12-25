@@ -23,7 +23,8 @@
 //     `*`, `+` (all three CommonMark bullet markers), and an ordered-list marker
 //     `\d+.` / `\d+)` that is actually followed by whitespace or end-of-run (so a
 //     decimal like `1.23` is left alone)
-//   - a literal `<!-- -->`, which would otherwise read as this module's EMPHASIS_GUARD
+//   - the `<` of a literal `<!`, which opens a comment or declaration: a reader would hide the
+//     text up to the next `>`, and an EMPHASIS_GUARD later in the paragraph supplies one
 //
 // `atLineStart` matters because inline serialization escapes each text node
 // independently: a run after an inline element (`**bold** - x`) is NOT at a line
@@ -53,8 +54,9 @@ export function needsEmphasisGuard(before: string, after: string): boolean {
   const right = [...after.slice(start, start + 2)][0] ?? ' ';
   const closing = before.length - end;
   const opening = start;
-  // Two equal runs that touch (`**a****b**`) read as one run no parser splits in half.
-  if (closing > 0 && closing === opening) return true;
+  // Two touching runs (`**a****b**`) read as one, which a parser need not split where they met.
+  // It does for a single and a double one with nothing nested in the second (`**a***b*`).
+  if (closing > 0 && opening > 0 && !(closing + opening === 3 && /^\*+[^*]*\*+$/.test(after))) return true;
   return (closing > 0 && isEdge(left) && !isBoundary(right)) || (opening > 0 && isEdge(right) && !isBoundary(left));
 }
 
@@ -68,17 +70,33 @@ function isBoundary(ch: string): boolean {
   return isWhitespace(ch) || isPunctuation(ch);
 }
 
-// Escapes and code (inline or fenced) are consumed whole, so a page's own `<!-- -->` stays.
-const GUARD_SCAN = /\\[\s\S]|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|<!-- -->/g;
+// Escapes, code (inline or fenced) and unpaired backtick runs are consumed whole, so a page's
+// own `<!-- -->` stays: it is either escaped or inside code.
+const GUARD_SCAN = /\\[\s\S]|(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|`+|<!-- -->/g;
 
 /** Where each EMPHASIS_GUARD starts, for a reader that must not take one for page text. */
 export function emphasisGuardOffsets(markdown: string): number[] {
   return [...markdown.matchAll(GUARD_SCAN)].filter(([match]) => match === EMPHASIS_GUARD).map((m) => m.index);
 }
 
-/** Drop every EMPHASIS_GUARD, for exporters whose output no CommonMark parser reads. */
-export function stripEmphasisGuards(markdown: string): string {
-  return markdown.replace(GUARD_SCAN, (match) => (match === EMPHASIS_GUARD ? '' : match));
+/**
+ * Drop every EMPHASIS_GUARD, for output no CommonMark parser reads. A slice of a longer text
+ * passes that text's `guards` and its own `start`/`end`: read alone, it may begin inside code.
+ */
+export function stripEmphasisGuards(
+  markdown: string,
+  guards: readonly number[] = emphasisGuardOffsets(markdown),
+  start = 0,
+  end = markdown.length,
+): string {
+  let out = '';
+  let cursor = start;
+  for (const at of guards) {
+    if (at < start || at >= end) continue;
+    out += markdown.slice(cursor, at);
+    cursor = at + EMPHASIS_GUARD.length;
+  }
+  return out + markdown.slice(cursor, end);
 }
 
 /**
@@ -154,7 +172,7 @@ function escapeBlockLine(line: string): string {
 
 // Single left-to-right scan over the ORIGINAL text so the backslashes we add
 // never perturb the neighbor lookups used for flanking classification. Escapes
-// `\`, `` ` ``, `[`, `]`, `|` and a literal guard unconditionally and `*`/`_`/`~` runs when flanking.
+// `\`, `` ` ``, `[`, `]`, `|` and the `<` of `<!` unconditionally and `*`/`_`/`~` runs when flanking.
 // Backslash is handled by the same branch, so it is always escaped as it is
 // read — no separate char is ever escaped ahead of its own backslash.
 function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
@@ -168,7 +186,7 @@ function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
       ch === '[' ||
       ch === ']' ||
       ch === '|' ||
-      text.startsWith(EMPHASIS_GUARD, i)
+      (ch === '<' && (text[i + 1] ?? nextChar) === '!')
     ) {
       out += `\\${ch}`;
       i++;

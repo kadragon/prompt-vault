@@ -19,9 +19,11 @@ describe('escapeMarkdownText', () => {
     });
   });
 
-  it('escapes a literal empty comment so it is not taken for an emphasis guard', () => {
+  it('escapes the opening of a literal comment or declaration, which would hide the text after it', () => {
     expect(escapeMarkdownText('a <!-- --> b')).toBe('a \\<!-- --> b');
-    expect(escapeMarkdownText('a < b <!-- note -->')).toBe('a < b <!-- note -->');
+    expect(escapeMarkdownText('a < b <!DOCTYPE html>')).toBe('a < b \\<!DOCTYPE html>');
+    expect(escapeMarkdownText('a <', false, ' ', '!')).toBe('a \\<');
+    expect(escapeMarkdownText('a < ! b <br>')).toBe('a < ! b <br>');
   });
 
   describe('inline structure characters', () => {

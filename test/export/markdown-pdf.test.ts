@@ -669,6 +669,11 @@ describe('emphasis guards', () => {
     ]);
   });
 
+  it('finds the guard past a literal backtick that touches a code span', () => {
+    const page = '<p>백틱`<code>x</code>는 <strong>“단어”</strong>를 <code>y</code></p>';
+    expect(allText(render(md(page)))).toBe('백틱`x는 “단어”를 y');
+  });
+
   it('keeps an empty comment the page itself showed, in prose and in code', () => {
     const page = '<p>&lt;!-- --&gt; <code>&lt;!-- --&gt;</code></p><pre><code>&lt;!-- --&gt;</code></pre>';
     expect(allText(render(md(page)))).toBe('<!-- --> <!-- --><!-- -->');

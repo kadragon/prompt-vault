@@ -476,7 +476,16 @@ function emphasis(el: Element, delimiter: string, inTable: boolean): string {
   if (!body) return raw === '' ? '' : ' ';
   const before = /^\s/.test(raw) ? ' ' : '';
   const after = /\s$/.test(raw) ? ' ' : '';
-  return `${before}${delimiter}${body}${delimiter}${after}`;
+  // `***“가”**<!-- -->와<!-- -->**“나”***`: once the first inner run closes, the opener of a
+  // second can close too, and would pair with what is left of the shared opening run. Splitting
+  // that run leaves lengths CommonMark's rule of 3 refuses to pair (`*` with `**`). Only a run
+  // past the first inner pair with no space on either side can do that; where it is a closer,
+  // or a `*` in code, the split is needless and harmless.
+  const laterRuns = body.startsWith('*') ? [...body.matchAll(/(?<!\\)\*+/g)].slice(2) : [];
+  const split = laterRuns.some(({ 0: run, index }) => /^\S\*+\S/.test(body.slice(index - 1, index + run.length + 1)))
+    ? EMPHASIS_GUARD
+    : '';
+  return `${before}${delimiter}${split}${body}${delimiter}${after}`;
 }
 
 function serializeInlineElement(el: Element, inTable = false): string {

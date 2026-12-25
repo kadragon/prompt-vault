@@ -109,11 +109,13 @@ const DETECTORS: ReadonlyArray<[ShareCandidateKind, RegExp]> = [
 export function findShareCandidates(conversation: Conversation): ShareCandidate[] {
   const candidates: ShareCandidate[] = [];
   conversation.messages.forEach((message, messageIndex) => {
+    const guards = emphasisGuardOffsets(message.content);
     for (const [kind, pattern] of DETECTORS) {
       for (const match of message.content.matchAll(pattern)) {
         const start = match.index;
-        const text = stripEmphasisGuards(match[0]);
-        candidates.push({ kind, text, messageIndex, start, end: start + match[0].length });
+        const end = start + match[0].length;
+        const text = stripEmphasisGuards(message.content, guards, start, end);
+        candidates.push({ kind, text, messageIndex, start, end });
       }
     }
   });

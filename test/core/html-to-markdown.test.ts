@@ -187,6 +187,27 @@ describe('htmlToMarkdown', () => {
       );
     });
 
+    it('splits an opening run that a later guarded opener would otherwise close', () => {
+      expect(md('<p><em><strong>“가”</strong>와<strong>“나”</strong></em></p>')).toBe(
+        '*<!-- -->**“가”**<!-- -->와<!-- -->**“나”***',
+      );
+      // A space before the second one already keeps it from closing anything.
+      expect(md('<p><em><strong>“가”</strong>와 <strong>“나”</strong></em></p>')).toBe('***“가”**<!-- -->와 **“나”***');
+    });
+
+    it('separates touching runs unless a parser already splits them where they met', () => {
+      expect(md('<p><strong>a</strong><em>b</em></p>')).toBe('**a***b*');
+      expect(md('<p><strong>a</strong><strong><em>b</em></strong></p>')).toBe('**a**<!-- -->***b***');
+      expect(md('<p><em>a</em><strong>b(<em>c</em>)</strong></p>')).toBe('*a*<!-- -->**b(*c*)**');
+    });
+
+    it('never lets a guard close a comment the page only wrote about', () => {
+      expect(md('<p>주석은 &lt;!-- 로 열고 <strong>“닫기”</strong>를 씁니다</p>')).toBe(
+        '주석은 \\<!-- 로 열고 **“닫기”**<!-- -->를 씁니다',
+      );
+      expect(md('<p><span>&lt;</span>!DOCTYPE <strong>“a”</strong>를</p>')).toBe('\\<!DOCTYPE **“a”**<!-- -->를');
+    });
+
     it('sees the letter through a wrapper element and inside every inline context', () => {
       expect(md('<p><span><strong>“단어”</strong></span><span>를</span></p>')).toBe(
         '**“단어”**<!-- -->를',
