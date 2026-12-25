@@ -6,7 +6,7 @@
 // here may claim the result is anonymized.
 
 import type { Conversation, Message } from './conversation';
-import { EMPHASIS_GUARD, splitEmphasisGuards } from './markdown-escape';
+import { EMPHASIS_GUARD, needsEmphasisGuard, splitEmphasisGuards } from './markdown-escape';
 
 export type ShareCandidateKind = 'email' | 'phone';
 
@@ -549,7 +549,39 @@ function replaceSpans(content: string, spans: Span[], guards: readonly number[])
       }
     }
 
-    out += kept(cursor, head) + fenceBefore + '*'.repeat(openers) + run.map((span) => span.token).join('');
+    const token = run.map((span) => span.token).join('');
+    // A bracketed mask can turn either end of an intact emphasis pair into
+    // punctuation. Separate its delimiters from the surrounding prose.
+    const width = starsBefore(head);
+    const before = head - width;
+    const after = tail + width;
+    if (
+      width > 0 &&
+      width === starsAfter(tail) &&
+      swallowedRuns.length === 0 &&
+      safeBalance === 0 &&
+      unescaped(before) &&
+      !inOneRange(code, head, tail) &&
+      !guards.some((at) => before <= at && at <= after) &&
+      // Serialized destinations contain no whitespace. Stars there are URL data.
+      !/\]\(\S*$/.test(content.slice(paragraphStart, before))
+    ) {
+      const stars = '*'.repeat(width);
+      const left = needsEmphasisGuard(charBefore(before) ?? '', stars + token);
+      const right = needsEmphasisGuard(token + stars, charAfter(after) ?? '');
+      // Between two other spans these can instead be their closer and opener.
+      // Keep the original delimiters when both readings are possible.
+      const ambiguous = left && right && content.slice(paragraphStart, before).includes('*') &&
+        content.slice(after, paragraphEnd === -1 ? content.length : paragraphEnd).includes('*');
+      if (!ambiguous && (left || right)) {
+        out += kept(cursor, before) + (left ? EMPHASIS_GUARD : '') + stars + token + stars;
+        if (right) out += EMPHASIS_GUARD;
+        cursor = after;
+        i = j + 1;
+        continue;
+      }
+    }
+    out += kept(cursor, head) + fenceBefore + '*'.repeat(openers) + token;
     out += '*'.repeat(closers) + fenceAfter;
     cursor = tail;
     i = j + 1;

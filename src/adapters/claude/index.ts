@@ -15,7 +15,7 @@ import {
   ERR_CLAUDE_ARTIFACT_ORPHAN,
   ERR_CLAUDE_ARTIFACT_ROOT_UNRECOGNIZED,
   ERR_CLAUDE_COMPLETION_MARKER_MISSING,
-  ERR_CLAUDE_CONVERSATION_CHANGED,
+  ERR_CONVERSATION_CHANGED,
   ERR_CLAUDE_NOT_RECENTS_PAGE,
   ERR_CLAUDE_NO_MESSAGES,
   ERR_CLAUDE_OPEN_LINK_MISSING,
@@ -1041,7 +1041,7 @@ export async function extract(root: ParentNode = document, options: WalkOptions 
   // The live read checks this on every round. This last check covers the title and URL below, and a
   // one-shot read that had nothing to wait for.
   if (pagePath(root) !== startPath) {
-    throw new ExtractionError(ERR_CLAUDE_CONVERSATION_CHANGED);
+    throw new ExtractionError(ERR_CONVERSATION_CHANGED);
   }
 
   if (messages.length === 0) {
@@ -1627,7 +1627,7 @@ function unreadPositions(
 function conversationGuard(doc: Document): () => void {
   const startPath = pagePath(doc);
   return () => {
-    if (pagePath(doc) !== startPath) throw new ExtractionError(ERR_CLAUDE_CONVERSATION_CHANGED);
+    if (pagePath(doc) !== startPath) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
   };
 }
 

@@ -657,6 +657,22 @@ describe('emphasis guards in the share copy', () => {
     return htmlToMarkdown(container as unknown as Element);
   }
 
+  it.each([
+    ['<em>a</em><em>김철수</em><em>b</em>', '*a*<!-- -->*[REDACTED]*<!-- -->*b*'],
+    ['<a href="https://x.co/?q=a*김철수*b">link</a>', '[link](https://x.co/?q=a*[REDACTED]*b)'],
+    ['<strong>가 <strong>나</strong>김철수<strong>다</strong> 라</strong>', '**가 **나**[REDACTED]**다** 라**'],
+    ['<strong>김철수</strong>님', '**[REDACTED]**<!-- -->님'],
+    ['앞<em>김철수</em>님', '앞<!-- -->*[REDACTED]*<!-- -->님'],
+    ['<code>**김철수**님</code>', '`**[REDACTED]**님`'],
+  ])('keeps masked emphasis readable in exported Markdown for %s', (html, expected) => {
+    const copy = createShareCopy(single(prose(`<p>${html}</p>`)), {
+      excluded: [],
+      manualTerms: ['김철수'],
+      neutralTitle: NEUTRAL,
+    });
+    expect(toMarkdown(copy)).toContain(expected);
+  });
+
   it('masks a term beside a guard and keeps the guard', () => {
     const content = prose('<p><strong>“김철수”</strong>는</p>');
     expect(share(content, { manualTerms: ['김철수'] })).toBe('**“[REDACTED]”**<!-- -->는');

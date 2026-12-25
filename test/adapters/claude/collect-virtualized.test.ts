@@ -5,7 +5,7 @@ import { ExtractionError } from '../../../src/core/errors';
 import { selectors } from '../../../src/adapters/claude/selectors';
 import {
   ERR_CLAUDE_COMPLETION_MARKER_MISSING,
-  ERR_CLAUDE_CONVERSATION_CHANGED,
+  ERR_CONVERSATION_CHANGED,
   ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT,
   ERR_CLAUDE_TURN_INDEX_MISSING,
   ERR_TURNS_UNREADABLE,
@@ -1581,7 +1581,7 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       };
       setTimeout(() => show('/chat/b', rows('a longer question from B', 'a longer answer from B', streaming)), 100);
       setTimeout(() => show('/chat/a', rows('a?', 'a!')), 200);
-      const outcome = expect(extract()).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+      const outcome = expect(extract()).rejects.toThrow(ERR_CONVERSATION_CHANGED);
       await vi.runAllTimersAsync();
       await outcome;
     });
@@ -1623,7 +1623,7 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       const reading = extract();
       const outcome = exports
         ? expect(reading).resolves.toMatchObject({ messages: [{ role: 'user' }, { role: 'assistant' }] })
-        : expect(reading).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+        : expect(reading).rejects.toThrow(ERR_CONVERSATION_CHANGED);
       await vi.runAllTimersAsync();
       await outcome;
     });
@@ -1634,7 +1634,7 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       vi.stubGlobal('document', doc);
       const reading = extract();
       doc.defaultView!.history.pushState({}, '', '/chat/b');
-      await expect(reading).rejects.toThrow(ERR_CLAUDE_CONVERSATION_CHANGED);
+      await expect(reading).rejects.toThrow(ERR_CONVERSATION_CHANGED);
     });
 
     it('fails loud when the response never finishes', async () => {
