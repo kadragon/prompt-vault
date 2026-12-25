@@ -10,7 +10,7 @@
 import type { IncompleteCause, SidebarConversation } from '../core/sidebar';
 import { MAX_BUNDLE_ITEMS } from '../export/json-bundle';
 import type { BulkExportSummary, BulkFormat } from './bulk-export';
-import { createModal } from './modal';
+import { checkbox, createModal, styledButton } from './modal';
 import {
   BUNDLE_NOTICE,
   BUNDLE_OPTION,
@@ -110,18 +110,18 @@ export function openBulkPanel(doc: Document, deps: BulkPanelDeps): void {
   const setRunning = (value: boolean): void => {
     running = value;
   };
+  const notice = listError === null ? deps.notice : undefined;
   const { dialog, show, close } = createModal(doc, {
     id: BULK_PANEL_ID,
     title: BULK_PANEL_TITLE,
+    note: notice ? { id: NOTICE_ID, text: notice, color: '#555555' } : undefined,
     opener,
     width: 'min(560px, 92vw)',
     maxHeight: '82vh',
     canClose: () => !running,
   });
+  dialog.querySelector(`#${NOTICE_ID}`)?.setAttribute('data-prompt-vault-notice', '');
 
-  const notice = listError === null ? deps.notice : undefined;
-  dialog.appendChild(makeHeader(doc, notice));
-  if (notice) dialog.setAttribute('aria-describedby', NOTICE_ID);
   if (listError !== null) {
     renderListError(doc, dialog, close, messageOf(listError));
   } else if (conversations.length === 0) {
@@ -131,61 +131,6 @@ export function openBulkPanel(doc: Document, deps: BulkPanelDeps): void {
   }
 
   show();
-}
-
-/** Section helpers keep the two render paths (empty / selection) readable. */
-function makeHeader(doc: Document, notice?: string): HTMLElement {
-  const header = doc.createElement('div');
-  Object.assign(header.style, { padding: '16px 20px', borderBottom: '1px solid #e5e5e5' });
-  const h = doc.createElement('h2');
-  h.textContent = BULK_PANEL_TITLE;
-  Object.assign(h.style, { margin: '0', fontSize: '16px', fontWeight: '600' });
-  header.appendChild(h);
-  if (notice) {
-    const p = doc.createElement('p');
-    p.id = NOTICE_ID;
-    p.setAttribute('data-prompt-vault-notice', '');
-    p.textContent = notice;
-    Object.assign(p.style, { margin: '6px 0 0', fontSize: '13px', color: '#555555' });
-    header.appendChild(p);
-  }
-  return header;
-}
-
-// A checkbox that renders on any host. ChatGPT's CSS gives bare checkboxes `appearance: none`
-// and a 0×0 box (measured live 2026-10-27), which left every row of this panel with no visible
-// control, so the native rendering and size are restored inline.
-function checkbox(doc: Document): HTMLInputElement {
-  const box = doc.createElement('input');
-  box.type = 'checkbox';
-  Object.assign(box.style, {
-    appearance: 'auto',
-    display: 'inline-block',
-    flex: '0 0 auto',
-    width: '16px',
-    height: '16px',
-    margin: '0',
-    accentColor: '#10a37f',
-    cursor: 'pointer',
-  });
-  return box;
-}
-
-function styledButton(doc: Document, label: string, variant: 'primary' | 'secondary'): HTMLButtonElement {
-  const button = doc.createElement('button');
-  button.type = 'button';
-  button.textContent = label;
-  Object.assign(button.style, {
-    padding: '8px 16px',
-    fontSize: '14px',
-    fontFamily: 'inherit',
-    borderRadius: '8px',
-    cursor: 'pointer',
-    border: variant === 'primary' ? 'none' : '1px solid #d0d0d0',
-    color: variant === 'primary' ? '#ffffff' : '#111111',
-    background: variant === 'primary' ? '#10a37f' : '#ffffff',
-  });
-  return button;
 }
 
 function renderEmptyState(doc: Document, dialog: HTMLElement, close: () => void): void {

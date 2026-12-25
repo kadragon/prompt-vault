@@ -1,10 +1,24 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { Window } from 'happy-dom';
 import { claudeAdapter } from '../../../src/adapters/claude';
+import type { OpenConversationOptions } from '../../../src/adapters/types';
 import { ExtractionError } from '../../../src/core/errors';
-import { ERR_CLAUDE_PROJECT_HOME_HISTORY_UNAVAILABLE, ERR_CLAUDE_PROJECT_HOME_TIMED_OUT } from '../../../src/strings';
+import {
+  ERR_CLAUDE_OPEN_LINK_MISSING,
+  ERR_CLAUDE_OPEN_TIMED_OUT,
+  ERR_CLAUDE_OPEN_URL_MALFORMED,
+  ERR_CLAUDE_PROJECT_HOME_HISTORY_UNAVAILABLE,
+  ERR_CLAUDE_PROJECT_HOME_TIMED_OUT,
+  ERR_CLAUDE_PROJECT_OPEN_LINK_MISSING,
+  ERR_CLAUDE_PROJECT_OPEN_TIMED_OUT,
+  ERR_CLAUDE_PROJECT_OPEN_URL_MALFORMED,
+  ERR_CLAUDE_RECENTS_LINK_MISSING,
+} from '../../../src/strings';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 function installLivePage(html: string, pathname: string): { doc: Document; state: { pathname: string } } {
   const window = new Window();
@@ -112,6 +126,48 @@ describe('Claude navigation openers', () => {
     expect(revealed).toBe(true);
     expect(state.pathname).toBe('/chat/deep');
     expect(doc.querySelector('.standard-markdown')?.textContent).toBe('deep target');
+  });
+
+  it('does not take the outgoing chat for the target when it grew while the sidebar was searched', async () => {
+    vi.useFakeTimers();
+    const { doc, state } = installLivePage(
+      '<body><aside><div id="recent" style="overflow-y:auto"><a href="/chat/visible">Visible</a></div></aside>' +
+        '<div id="chat"><div data-index="0"><div class="standard-markdown">old</div></div></div></body>',
+      '/chat/old',
+    );
+    const port = doc.getElementById('recent')!;
+    const chat = doc.getElementById('chat')!;
+    let top = 0;
+    Object.defineProperties(port, {
+      clientHeight: { configurable: true, value: 20 },
+      scrollHeight: { configurable: true, value: 40 },
+      scrollTop: {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, 20);
+          if (top < 20 || port.querySelector('a[href="/chat/deep"]')) return;
+          // The answer being written in the outgoing chat gets longer during the search.
+          chat.querySelector('.standard-markdown')!.textContent = 'old answer, longer now';
+          port.insertAdjacentHTML('beforeend', '<a href="/chat/deep">Deep</a>');
+          port.querySelector('a[href="/chat/deep"]')!.addEventListener('click', () => {
+            setPathname(state, '/chat/deep');
+            // The route moves at once; the outgoing turns stay for one more poll.
+            setTimeout(() => {
+              chat.innerHTML = '<div data-index="0"><div class="standard-markdown">deep target</div></div>';
+            }, 15);
+          });
+        },
+      },
+    });
+
+    let shown: string | null | undefined;
+    const opened = claudeAdapter.openConversation!('https://claude.ai/chat/deep', { pollMs: 10, timeoutMs: 200 }).then(
+      () => (shown = chat.querySelector('.standard-markdown')?.textContent),
+    );
+    await vi.runAllTimersAsync();
+    await opened;
+    expect(shown).toBe('deep target');
   });
 
   it('bounds the reveal walk by the caller’s timeout instead of the loader’s own step ceiling', async () => {
@@ -386,5 +442,59 @@ describe('Claude navigation openers', () => {
     await expect(claudeAdapter.openProjectConversation?.('https://claude.ai/project/project-1')).rejects.toBeInstanceOf(
       ExtractionError,
     );
+  });
+});
+
+const LISTED_LINK = '<a href="/chat/listed" aria-label="Listed">Listed</a>';
+const LISTED_TABLE = `<main><table><tbody><tr><td>${LISTED_LINK}</td></tr></tbody></table></main>`;
+const OPEN_TURN = '<div data-index="0"><div class="standard-markdown">current</div></div>';
+
+// The three lists a bulk run can open a chat from. The steps are the same; the list, the way back
+// to it and the messages are not.
+describe.each([
+  {
+    list: 'sidebar',
+    open: (url: string, opts: OpenConversationOptions) => claudeAdapter.openConversation!(url, opts),
+    route: '/chat/current',
+    html: `<aside>${LISTED_LINK}</aside>${OPEN_TURN}`,
+    malformed: ERR_CLAUDE_OPEN_URL_MALFORMED,
+    linkMissing: ERR_CLAUDE_OPEN_LINK_MISSING,
+    timedOut: ERR_CLAUDE_OPEN_TIMED_OUT,
+  },
+  {
+    list: 'project',
+    open: (url: string, opts: OpenConversationOptions) => claudeAdapter.openProjectConversation!(url, opts),
+    route: PROJECT_HOME_PATH,
+    html: LISTED_TABLE,
+    malformed: ERR_CLAUDE_PROJECT_OPEN_URL_MALFORMED,
+    linkMissing: ERR_CLAUDE_PROJECT_OPEN_LINK_MISSING,
+    timedOut: ERR_CLAUDE_PROJECT_OPEN_TIMED_OUT,
+  },
+  {
+    list: 'recents',
+    open: (url: string, opts: OpenConversationOptions) => claudeAdapter.openRecentsConversation!(url, opts),
+    route: '/recents',
+    html: LISTED_TABLE,
+    malformed: ERR_CLAUDE_OPEN_URL_MALFORMED,
+    linkMissing: ERR_CLAUDE_RECENTS_LINK_MISSING,
+    timedOut: ERR_CLAUDE_OPEN_TIMED_OUT,
+  },
+])('Claude opener for the $list list', ({ open, route, html, malformed, linkMissing, timedOut }) => {
+  const OPTIONS = { pollMs: 0, timeoutMs: 20 };
+
+  it('reports each failure in its own words', async () => {
+    installLivePage(`<body>${html}</body>`, route);
+    await expect(open('https://claude.ai/not-a-chat', OPTIONS)).rejects.toThrow(malformed);
+    await expect(open('https://claude.ai/chat/unlisted', OPTIONS)).rejects.toThrow(linkMissing);
+    // The link is there, but clicking it leads nowhere.
+    await expect(open('https://claude.ai/chat/listed', OPTIONS)).rejects.toThrow(timedOut);
+  });
+
+  it('leaves a chat that is already open alone', async () => {
+    const { doc } = installLivePage(`<body>${html}${OPEN_TURN}</body>`, '/chat/listed');
+    let clicks = 0;
+    doc.querySelector('a')!.addEventListener('click', () => clicks++);
+    await open('https://claude.ai/chat/listed', OPTIONS);
+    expect(clicks).toBe(0);
   });
 });

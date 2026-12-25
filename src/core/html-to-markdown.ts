@@ -260,7 +260,7 @@ function serializeTable(table: Element): string {
 // a flat pass cannot tell a backslash escapeMarkdownText added from one the page
 // showed, and would eat the second.
 function serializeTableCell(cell: Element): string {
-  return serializeInline(cell, undefined, true).replace(/\n+/g, ' ').trim();
+  return serializeInline(cell, true).replace(/\n+/g, ' ').trim();
 }
 
 function serializeCodeBlock(pre: Element): string {
@@ -321,20 +321,18 @@ function asLanguageToken(raw: string): string {
 }
 
 /**
- * Serialize inline content. `skip` holds child elements (e.g. nested lists inside
- * an <li>) that a block-level caller handles separately and must not re-emit here.
- * `inTable` says the result becomes one GFM table cell, which changes how a code
- * body is escaped — see `escapeCellPipes`.
+ * Serialize inline content. `inTable` says the result becomes one GFM table cell,
+ * which changes how a code body is escaped — see `escapeCellPipes`.
  */
-function serializeInline(el: Element, skip?: Set<Element>, inTable = false): string {
-  return serializeInlineNodes(Array.from(el.childNodes), skip, inTable);
+function serializeInline(el: Element, inTable = false): string {
+  return serializeInlineNodes(Array.from(el.childNodes), inTable);
 }
 
 // Serialize an explicit list of sibling nodes as inline flow. Split out from
 // serializeInline so a list item can serialize a subset of its children (the
 // inline run between block segments) without re-wrapping them in an element.
-function serializeInlineNodes(nodes: Node[], skip?: Set<Element>, inTable = false): string {
-  const flat = flattenWrappers(nodes, skip);
+function serializeInlineNodes(nodes: Node[], inTable = false): string {
+  const flat = flattenWrappers(nodes);
   let out = '';
   // Body of a code span that has been read but not yet emitted. Two code spans with
   // nothing visible between them have no two-span spelling in Markdown: `` `k` ``
@@ -361,8 +359,8 @@ function serializeInlineNodes(nodes: Node[], skip?: Set<Element>, inTable = fals
       // Classify edge delimiters against their real neighbor across inline-element
       // boundaries: `prevChar` is the last visible char of the preceding siblings,
       // `nextChar` the first visible char of the following siblings.
-      const prevChar = lastVisibleChar(flat, idx - 1, skip);
-      const nextChar = firstVisibleChar(flat, idx + 1, skip);
+      const prevChar = lastVisibleChar(flat, idx - 1);
+      const nextChar = firstVisibleChar(flat, idx + 1);
       const atLineStart = codeBody === null && (out === '' || out.endsWith('\n'));
       const text = escapeMarkdownText(
         collapseWs(node.textContent ?? ''),
@@ -377,7 +375,6 @@ function serializeInlineNodes(nodes: Node[], skip?: Set<Element>, inTable = fals
     }
     if (node.nodeType !== NODE_ELEMENT) continue;
     const child = node as Element;
-    if (skip?.has(child)) continue;
     if (child.tagName.toLowerCase() === 'code') {
       codeBody = (codeBody ?? '') + (child.textContent ?? '');
       continue;
@@ -410,13 +407,13 @@ function joinGap(out: string, next: string): string {
  * run of code followed by text; without flattening, the span is opaque and the two
  * spans are emitted back to back as the unreadable `` `k``k` ``.
  */
-function flattenWrappers(nodes: Node[], skip?: Set<Element>): Node[] {
+function flattenWrappers(nodes: Node[]): Node[] {
   const out: Node[] = [];
   for (const node of nodes) {
-    if (node.nodeType === NODE_ELEMENT && !skip?.has(node as Element)) {
+    if (node.nodeType === NODE_ELEMENT) {
       const el = node as Element;
       if (!MARKUP_INLINE.has(el.tagName.toLowerCase())) {
-        out.push(...flattenWrappers(Array.from(el.childNodes), skip));
+        out.push(...flattenWrappers(Array.from(el.childNodes)));
         continue;
       }
     }
@@ -435,14 +432,13 @@ function flattenWrappers(nodes: Node[], skip?: Set<Element>): Node[] {
  */
 const MARKUP_INLINE = new Set(['strong', 'b', 'em', 'i', 'code', 'a', 'img', 'br']);
 
-// First visible flow character at or after index `from` in `nodes`, skipping
-// `skip`-set elements, used to classify a delimiter at a text-node edge against
-// its real neighbor. A leading whitespace char collapses to `' '` (a whitespace
-// neighbor); `' '` is also returned when no further visible content follows.
-function firstVisibleChar(nodes: Node[], from: number, skip?: Set<Element>): string {
+// First visible flow character at or after index `from` in `nodes`, used to
+// classify a delimiter at a text-node edge against its real neighbor. A leading whitespace
+// char collapses to `' '` (a whitespace neighbor); `' '` is also returned when no further
+// visible content follows.
+function firstVisibleChar(nodes: Node[], from: number): string {
   for (let k = from; k < nodes.length; k++) {
     const n = nodes[k];
-    if (n.nodeType === NODE_ELEMENT && skip?.has(n as Element)) continue;
     const text = n.textContent ?? '';
     if (text.length === 0) continue;
     return /\s/.test(text[0]) ? ' ' : text[0];
@@ -450,13 +446,12 @@ function firstVisibleChar(nodes: Node[], from: number, skip?: Set<Element>): str
   return ' ';
 }
 
-// Last visible flow character at or before index `from` in `nodes`, skipping
-// `skip`-set elements, used to classify a delimiter at a text-node edge against
-// its real neighbor. A trailing whitespace char collapses to `' '`.
-function lastVisibleChar(nodes: Node[], from: number, skip?: Set<Element>): string {
+// Last visible flow character at or before index `from` in `nodes`, used to
+// classify a delimiter at a text-node edge against its real neighbor. A trailing whitespace
+// char collapses to `' '`.
+function lastVisibleChar(nodes: Node[], from: number): string {
   for (let k = from; k >= 0; k--) {
     const n = nodes[k];
-    if (n.nodeType === NODE_ELEMENT && skip?.has(n as Element)) continue;
     const text = n.textContent ?? '';
     if (text.length === 0) continue;
     const lastChar = text[text.length - 1];
@@ -472,7 +467,7 @@ function lastVisibleChar(nodes: Node[], from: number, skip?: Set<Element>): stri
 // page: `<em>김</em><strong> 철수</strong>` reads `김 철수`, so the space moves outside,
 // `*김* **철수**`, instead of vanishing into `*김***철수**`.
 function emphasis(el: Element, delimiter: string, inTable: boolean): string {
-  const raw = serializeInline(el, undefined, inTable);
+  const raw = serializeInline(el, inTable);
   const body = raw.trim();
   // A body of whitespace alone (`김<strong> </strong>철수`) is still the word gap.
   if (!body) return raw === '' ? '' : ' ';
@@ -504,7 +499,7 @@ function serializeInlineElement(el: Element, inTable = false): string {
       // destination-less `img` case escapes its alt. Unescaped it leaks whatever the
       // URL holds into the document: a `|` splits the table row the link sits in, and
       // a `[`/`]` or a backtick corrupts the markup around it.
-      const text = serializeInline(el, undefined, inTable).trim() || escapeMarkdownText(href);
+      const text = serializeInline(el, inTable).trim() || escapeMarkdownText(href);
       return href ? `[${text}](${linkDestination(href, inTable)})` : text;
     }
     case 'img': {
@@ -534,7 +529,7 @@ function serializeInlineElement(el: Element, inTable = false): string {
     // Inline wrappers (span, etc.) and block elements that slipped into inline
     // context: recurse so their text survives.
     default:
-      return serializeInline(el, undefined, inTable);
+      return serializeInline(el, inTable);
   }
 }
 
