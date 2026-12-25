@@ -682,8 +682,8 @@ describe('syncButtons on Claude’s /recents history page', () => {
 });
 
 // Every bulk trigger is fail-loud (AGENTS.md #4): a click that cannot be serviced must say so
-// visibly and open nothing, rather than showing an empty panel. The three `open*BulkExport`
-// functions are module-private, so each case is driven the way a user reaches them — mount the
+// visibly and open nothing, rather than showing an empty panel. The shared opener
+// is module-private, so each case is driven the way a user reaches them — mount the
 // trigger through `syncButtons`, then click its button.
 describe('bulk-export triggers when the click cannot be serviced', () => {
   const NO_ADAPTER_LOCATION = { href: 'https://example.com/', origin: 'https://example.com', pathname: '/' };

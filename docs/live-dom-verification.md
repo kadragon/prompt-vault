@@ -1704,8 +1704,8 @@ The draft claimed the markdown-table ambiguity "was real rather than theoretical
 `resolveProjectTable`'s anchor-less fallback to the *first* table would, on a `/chat/<id>` page,
 hand the markdown table to every consumer including `projectToolbarMount`. **That failure is not
 reachable.** Every project consumer is route-gated before it runs — `projectToolbarMount` only via
-`syncButtons` → `isProjectPage` → `matchesProject` (`src/content/mount.ts`), `openProjectBulkExport`
-via `pickProjectAdapter(location.href)`, and `openProjectConversation` returns to the project home
+`syncButtons` → `isProjectPage` → `matchesProject` (`src/content/mount.ts`), the project bulk
+click via `pickProjectAdapter(location.href)`, and `openProjectConversation` returns to the project home
 first. On a conversation page none of them execute, so nothing was being handed anything. The
 attribute would have been defence-in-depth against a route gate that already holds, not a fix
 (AGENTS.md #5).
