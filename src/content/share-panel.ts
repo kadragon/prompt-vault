@@ -13,7 +13,7 @@ import type { Conversation } from '../core/conversation';
 import { prepareShareReview, type ShareGroup } from '../core/share-copy';
 import { buildShareFilename } from '../export/filename';
 import { toMarkdown } from '../export/markdown';
-import { createModal } from './modal';
+import { checkbox, createModal, styledButton } from './modal';
 import {
   BULK_PANEL_SELECT_ALL,
   EXPORT_FAILED_MESSAGE,
@@ -77,23 +77,12 @@ export function openSharePanel(doc: Document, deps: SharePanelDeps): void {
   const { dialog, show, close } = createModal(doc, {
     id: SHARE_PANEL_ID,
     title: SHARE_PANEL_TITLE,
+    // Detection is incomplete, so the warning belongs to the dialog itself.
+    note: { id: WARNING_ID, text: SHARE_PANEL_WARNING, color: '#8a4b00' },
     opener,
     width: 'min(720px, 94vw)',
     maxHeight: '88vh',
   });
-  dialog.setAttribute('aria-describedby', WARNING_ID);
-
-  // Header: title and the warning that detection is incomplete.
-  const header = doc.createElement('div');
-  Object.assign(header.style, { padding: '16px 20px', borderBottom: '1px solid #e5e5e5' });
-  const heading = doc.createElement('h2');
-  heading.textContent = SHARE_PANEL_TITLE;
-  Object.assign(heading.style, { margin: '0', fontSize: '16px', fontWeight: '600' });
-  const warning = doc.createElement('p');
-  warning.id = WARNING_ID;
-  warning.textContent = SHARE_PANEL_WARNING;
-  Object.assign(warning.style, { margin: '6px 0 0', fontSize: '13px', color: '#8a4b00' });
-  header.append(heading, warning);
 
   const body = doc.createElement('div');
   Object.assign(body.style, {
@@ -162,7 +151,7 @@ export function openSharePanel(doc: Document, deps: SharePanelDeps): void {
   });
   footer.append(cancel, save);
 
-  dialog.append(header, body, footer);
+  dialog.append(body, footer);
   refresh();
   show();
 }
@@ -254,25 +243,6 @@ function candidateSection(
   }
   section.appendChild(list);
   return section;
-}
-
-// A checkbox that renders on any host. ChatGPT's CSS gives bare checkboxes
-// `appearance: none` and a 0×0 box (measured live 2026-10-27), so the control restores its
-// own native rendering and size.
-function checkbox(doc: Document): HTMLInputElement {
-  const box = doc.createElement('input');
-  box.type = 'checkbox';
-  Object.assign(box.style, {
-    appearance: 'auto',
-    display: 'inline-block',
-    flex: '0 0 auto',
-    width: '16px',
-    height: '16px',
-    margin: '0',
-    accentColor: '#10a37f',
-    cursor: 'pointer',
-  });
-  return box;
 }
 
 /** The manual-term input, its Add control, and the removable list of added terms. */
@@ -380,21 +350,4 @@ function previewSection(doc: Document, preview: HTMLElement, maskedCount: HTMLEl
   preview.tabIndex = 0;
   section.append(header, preview);
   return section;
-}
-
-function styledButton(doc: Document, label: string, variant: 'primary' | 'secondary'): HTMLButtonElement {
-  const button = doc.createElement('button');
-  button.type = 'button';
-  button.textContent = label;
-  Object.assign(button.style, {
-    padding: '8px 16px',
-    fontSize: '14px',
-    fontFamily: 'inherit',
-    borderRadius: '8px',
-    cursor: 'pointer',
-    border: variant === 'primary' ? 'none' : '1px solid #d0d0d0',
-    color: variant === 'primary' ? '#ffffff' : '#111111',
-    background: variant === 'primary' ? '#10a37f' : '#ffffff',
-  });
-  return button;
 }
