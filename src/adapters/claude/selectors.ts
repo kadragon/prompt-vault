@@ -296,7 +296,7 @@ export const selectors = {
    * - **It buys almost nothing reachable.** The markdown table only exists on `/chat/<id>`, and
    *   every project consumer is route-gated before it can run: `projectToolbarMount` is reached
    *   only via `syncButtons` → `isProjectPage` → `matchesProject` (`src/content/mount.ts`), and
-   *   `openProjectBulkExport` gates on `pickProjectAdapter(location.href)`. So the markdown
+   *   the project bulk click gates on `pickProjectAdapter(location.href)`. So the markdown
    *   table is never handed to a consumer today.
    * - **It costs a silent failure.** If Claude renames that one unversioned attribute, the
    *   selector matches nothing on a real project home, and a list that resolves to no table is

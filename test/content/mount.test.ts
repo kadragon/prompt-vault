@@ -583,7 +583,7 @@ describe('syncButtons on Claude’s /recents history page', () => {
   });
 
   it('opens the bulk panel over the /recents list, not the sidebar’s slice', () => {
-    // Pins the click wiring end to end: the trigger must reach `openRecentsBulkExport`, which
+    // Pins the click wiring end to end: the trigger must reach `recentsTrack`, which
     // enumerates through the adapter's recents members. `location` is what that lookup reads.
     const doc = docWithClaudeRecentsTable();
     vi.stubGlobal('location', { href: CLAUDE_RECENTS_URL, origin: 'https://claude.ai', pathname: '/recents' });
@@ -788,6 +788,101 @@ describe('bulk-export triggers when the click cannot be serviced', () => {
 
     expect(alerts).toHaveBeenCalledWith(BULK_UNSUPPORTED_MESSAGE);
     expect(doc.getElementById(BULK_PANEL_ID)).toBeNull();
+  });
+});
+
+// The three tracks share one opener, so what differs between them is pinned here per track: which
+// adapter members the panel drives, where the batch returns to, and what "Load more" is told.
+describe('what each bulk track asks of its adapter', () => {
+  const CHAT = { id: 'x', title: 'Picked chat', url: 'https://example.test/picked' };
+  const tracks = [
+    {
+      name: 'history',
+      adapter: chatgptAdapter,
+      page: docWithHeader,
+      start: CONV_URL,
+      list: 'listConversations',
+      open: 'openConversation',
+      home: 'openConversation',
+      loadMore: 'loadMoreConversations',
+      options: ['knownPageSize', 'onIncomplete', 'onPageSize', 'onProgress'],
+    },
+    {
+      name: 'project',
+      adapter: chatgptAdapter,
+      page: docWithProjectSection,
+      start: PROJECT_URL,
+      list: 'listProjectConversations',
+      open: 'openProjectConversation',
+      home: 'openProjectHome',
+      loadMore: 'loadMoreProjectConversations',
+      options: ['onProgress'],
+    },
+    {
+      name: 'recents',
+      adapter: claudeAdapter,
+      page: docWithClaudeRecentsTable,
+      start: CLAUDE_RECENTS_URL,
+      list: 'listRecentsConversations',
+      open: 'openRecentsConversation',
+      home: 'openRecentsHome',
+      loadMore: 'loadMoreRecentsConversations',
+      options: ['onIncomplete', 'onProgress'],
+    },
+  ] as const;
+
+  const buttonNamed = (root: ParentNode, text: string): HTMLButtonElement =>
+    Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.startsWith(text))!;
+
+  it.each(tracks)('drives the $name track', async (track) => {
+    const members = track.adapter as unknown as Record<string, (...args: unknown[]) => unknown>;
+    vi.spyOn(members, track.list).mockReturnValue([CHAT]);
+    const loadMore = vi.spyOn(members, track.loadMore).mockResolvedValue([CHAT]);
+    let opened!: () => void;
+    const open = vi.spyOn(members, track.open).mockReturnValueOnce(new Promise<void>((resolve) => (opened = resolve)));
+    const home = track.home === track.open ? open : vi.spyOn(members, track.home);
+    home.mockResolvedValue(undefined);
+    vi.spyOn(track.adapter, 'extract').mockResolvedValue(makeConversation());
+    vi.mocked(saveConversation).mockResolvedValue([]);
+
+    const doc = track.page();
+    syncButtons(doc, track.start);
+    const { origin, pathname } = new URL(track.start);
+    vi.stubGlobal('location', { href: track.start, origin, pathname });
+    const trigger = Array.from(doc.getElementById(CONTAINER_ID)!.querySelectorAll('button')).at(-1)!;
+    trigger.click();
+    const panel = doc.getElementById(BULK_PANEL_ID)!;
+
+    buttonNamed(panel, 'Load more').click();
+    await vi.waitFor(() => expect(loadMore).toHaveBeenCalledTimes(1));
+    expect(Object.keys(loadMore.mock.calls[0][1] as object).sort()).toEqual(track.options);
+
+    await vi.waitFor(() => expect(panel.querySelectorAll('input[type="checkbox"]').length).toBe(2));
+    panel.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click();
+    buttonNamed(panel, 'Export').click();
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(CHAT.url));
+
+    // Blocked while a batch runs, even with the panel gone (an open one would refuse a second).
+    panel.remove();
+    trigger.click();
+    expect(doc.getElementById(BULK_PANEL_ID)).toBeNull();
+
+    opened();
+    await vi.waitFor(() => expect(home).toHaveBeenLastCalledWith(track.start));
+    expect(saveConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the bulk icon out for an adapter that cannot open a listed chat', () => {
+    const members = chatgptAdapter as unknown as Record<string, unknown>;
+    const original = members.openConversation;
+    delete members.openConversation;
+    try {
+      const doc = docWithHeader();
+      syncButtons(doc, CONV_URL);
+      expect(doc.getElementById(CONTAINER_ID)!.querySelectorAll('button').length).toBe(5);
+    } finally {
+      members.openConversation = original;
+    }
   });
 });
 
