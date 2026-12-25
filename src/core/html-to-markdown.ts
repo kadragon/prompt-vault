@@ -433,8 +433,9 @@ function flattenWrappers(nodes: Node[]): Node[] {
 const MARKUP_INLINE = new Set(['strong', 'b', 'em', 'i', 'code', 'a', 'img', 'br']);
 
 // First visible flow character at or after index `from` in `nodes`, used to
-// classify a delimiter at a text-node edge against its real neighbor. A leading whitespace char collapses to `' '` (a whitespace
-// neighbor); `' '` is also returned when no further visible content follows.
+// classify a delimiter at a text-node edge against its real neighbor. A leading whitespace
+// char collapses to `' '` (a whitespace neighbor); `' '` is also returned when no further
+// visible content follows.
 function firstVisibleChar(nodes: Node[], from: number): string {
   for (let k = from; k < nodes.length; k++) {
     const n = nodes[k];
@@ -446,7 +447,8 @@ function firstVisibleChar(nodes: Node[], from: number): string {
 }
 
 // Last visible flow character at or before index `from` in `nodes`, used to
-// classify a delimiter at a text-node edge against its real neighbor. A trailing whitespace char collapses to `' '`.
+// classify a delimiter at a text-node edge against its real neighbor. A trailing whitespace
+// char collapses to `' '`.
 function lastVisibleChar(nodes: Node[], from: number): string {
   for (let k = from; k >= 0; k--) {
     const n = nodes[k];

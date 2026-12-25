@@ -466,7 +466,10 @@ function documentOrigin(root: ParentNode): string {
 
 /** One list a conversation can be opened from, and what a failure is called there. */
 interface ConversationList {
-  /** Get the list on screen if it is not, and return the link to the conversation, or null. */
+  /**
+   * Get the list on screen if it is not, and return the link to the conversation, or null.
+   * Throws its own error when the way back to the list fails.
+   */
   findLink: (id: string, pollMs: number, timeoutMs: number) => Promise<HTMLAnchorElement | null>;
   urlMalformed: string;
   linkMissing: string;
