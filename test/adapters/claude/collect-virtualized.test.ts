@@ -766,7 +766,17 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     /** Runs the walk on fake time; `onBottom` fires once, when the downward pass arrives. */
     const longChat = (
       onBottom: (last: Turn, container: { scrollHeight: number }) => void,
-      { count = 500, firstHeight, alwaysRendered }: { count?: number; firstHeight?: number; alwaysRendered?: boolean } = {},
+      {
+        count = 500,
+        firstHeight,
+        alwaysRendered,
+        onStart,
+      }: {
+        count?: number;
+        firstHeight?: number;
+        alwaysRendered?: boolean;
+        onStart?: (container: { scrollTop: number; scrollHeight: number }) => void;
+      } = {},
     ) => {
       vi.useFakeTimers();
       const turns = alternating(count);
@@ -782,7 +792,8 @@ describe('collectVirtualizedTurns — recycling message list', () => {
         clearInterval(watch);
         onBottom(last, container);
       }, 50);
-      return collectVirtualizedTurns(doc);
+      onStart?.(container);
+      return collectVirtualizedTurns(doc).finally(() => clearInterval(watch));
     };
 
     it.each([
@@ -822,6 +833,78 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       await failure;
       expect(arrived).toBeGreaterThan(0);
       expect(Math.abs(failed - arrived - 60_000)).toBeLessThan(1000);
+    });
+
+    // The walk never reaches the bottom here, so the bound above cannot start (#206).
+    it.each([
+      ['steadily', 225, 150],
+      ['in bursts', 900, 600],
+    ])('fails about 60 s after falling behind an answer that outruns it from the start %s', async (_case, growth, every) => {
+      let leftTop = 0;
+      let failed = 0;
+      const reading = longChat(() => expect.unreachable('the walk must not reach the bottom'), {
+        alwaysRendered: true,
+        onStart: (container) => {
+          const grow = setInterval(() => (container.scrollHeight += growth), every);
+          setTimeout(() => clearInterval(grow), 600_000);
+          const watchTop = setInterval(() => {
+            if (container.scrollTop > 0) return;
+            leftTop = Date.now();
+            clearInterval(watchTop);
+          }, 50);
+        },
+      });
+      reading.catch(() => (failed = Date.now()));
+      const failure = expect(reading).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
+      await vi.advanceTimersByTimeAsync(700_000);
+      await failure;
+      expect(leftTop).toBeGreaterThan(0);
+      expect(Math.abs(failed - leftTop - 60_000)).toBeLessThan(2000);
+    });
+
+    it('exports when the answer stops growing just before the walk has been behind for 60 s', async () => {
+      const reading = longChat((last) => setTimeout(() => (last.streamNeverSettles = false), 10_000), {
+        alwaysRendered: true,
+        onStart: (container) => {
+          const watchTop = setInterval(() => {
+            if (container.scrollTop > 0) return;
+            clearInterval(watchTop);
+            const grow = setInterval(() => (container.scrollHeight += 225), 150);
+            setTimeout(() => clearInterval(grow), 58_500);
+          }, 50);
+        },
+      });
+      const read = expect(reading).resolves.toHaveLength(500);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
+    // Regaining the distance takes 480 rounds, more than the 400 that falling behind may last.
+    // A second correction in that time, small or larger than the distance regained, must not pass for
+    // an answer that is still outrunning the walk.
+    it.each([
+      ['once', 700, 700],
+      ['twice', 690, 700],
+      ['twice by a lot', 700, 1300],
+    ])('exports a list whose height is corrected %s on the way down while the answer runs', async (_case, firstCount, count) => {
+      const reading = longChat((last) => setTimeout(() => (last.streamNeverSettles = false), 10_000), {
+        count,
+        firstHeight: 100 * TURN_H,
+        alwaysRendered: true,
+        onStart: (container) => {
+          let sawTop = false;
+          const correct = setInterval(() => {
+            if (container.scrollTop === 0) sawTop = true;
+            if (!sawTop || container.scrollTop < 50 * TURN_H) return;
+            clearInterval(correct);
+            container.scrollHeight = firstCount * TURN_H;
+            setTimeout(() => (container.scrollHeight = count * TURN_H), 65_000);
+          }, 50);
+        },
+      });
+      const read = expect(reading).resolves.toHaveLength(count);
+      await vi.runAllTimersAsync();
+      await read;
     });
 
     // The rest of the list takes 480 more rounds, which the 400-round wait must not pay for.
