@@ -108,6 +108,8 @@ interface Turn {
   noTextUntilRound?: number;
   /** The row exists but renders nothing at all, marker included, for the first N record() rounds. */
   bareUntilRound?: number;
+  /** Stays rendered at every scroll position, as the row being written does live (2026-08-09). */
+  alwaysRendered?: boolean;
   /** A measured assistant artifact card outside `.standard-markdown`. */
   artifact?: { title: string; kind: string };
 }
@@ -178,6 +180,7 @@ function makeWindowedDoc({
   };
 
   const intersects = (i: number): boolean => {
+    if (turns[i].alwaysRendered) return true;
     const t = i * TURN_H;
     return t < container.scrollTop + container.clientHeight && t + TURN_H > container.scrollTop;
   };
@@ -692,19 +695,86 @@ describe('collectVirtualizedTurns — recycling message list', () => {
     });
   });
 
+  // The smallest total still names the rows that were there at the start, so rows that arrive during
+  // the walk lie past it (#203).
+  describe('a question sent during the walk when every row declares a total', () => {
+    afterEach(() => vi.useRealTimers());
+
+    const row = (index: number, total: number, body: string): string =>
+      `<div data-index="${index}"><div role="article" aria-setsize="${total}">${body}</div></div>`;
+    const message = (index: number): string =>
+      index % 2 === 0
+        ? `<div data-testid="user-message"><p>content ${index}</p></div>`
+        : `<div data-is-streaming="false"><div class="standard-markdown"><p>content ${index}</p></div></div>`;
+    const list = (count: number, total: number): string =>
+      Array.from({ length: count }, (_, i) => row(i, total, message(i))).join('');
+
+    /** Exports a chat of four messages whose list turns into `later` during the first rounds. */
+    const readWhile = async (later: string, outside = ''): Promise<string[]> => {
+      vi.useFakeTimers();
+      const doc = new Window({ url: 'https://claude.ai/chat/a' }).document as unknown as Document;
+      doc.body.innerHTML = `<div data-autoscroll-container><div>${list(4, 4)}</div></div>${outside}`;
+      const container = doc.querySelector(selectors.scrollContainer)!;
+      Object.defineProperties(container, { clientHeight: { value: 100 }, scrollHeight: { value: 100 } });
+      setTimeout(() => (container.firstElementChild!.innerHTML = later), 100);
+      const reading = collectVirtualizedTurns(doc).then(
+        (messages) => messages.map((m) => m.content),
+        (error: Error) => [`error: ${error.message}`],
+      );
+      await vi.runAllTimersAsync();
+      return reading;
+    };
+
+    it('fails loud when its answer stays empty', async () => {
+      expect(await readWhile(list(5, 6) + row(5, 6, ''))).toEqual([`error: ${errClaudeUnreadableRowsMessage([5])}`]);
+    });
+
+    it('fails loud when only its empty row is rendered, so no message declares the new total', async () => {
+      expect(await readWhile(row(4, 5, ''))).toEqual([`error: ${errClaudeUnreadableRowsMessage([4])}`]);
+    });
+
+    // Where the rows stand on the live page is not recorded, so a row's own total has to be enough.
+    it.each([
+      ['each row has a wrapper of its own', (rows: string) => rows.replace(/<div data-index/g, '</section><section>$&')],
+      ['the rows stand in another indexed element', (rows: string) => `<div data-index="7"><div>${rows}</div></div>`],
+    ])('fails loud when its answer stays empty and %s', async (_case, layout) => {
+      expect(await readWhile(layout(list(5, 6) + row(5, 6, '')))).toEqual([
+        `error: ${errClaudeUnreadableRowsMessage([5])}`,
+      ]);
+    });
+
+    it.each([
+      ['its answer finishes', list(6, 6), '', 6],
+      ['an indexed element outside the message list is empty', list(6, 6), '<nav><div data-index="5"></div></nav>', 6],
+      [
+        'another list in the scroll container declares a larger total',
+        `${list(4, 4)}<section>${row(5, 10, '')}</section><div data-index="4"></div>`,
+        '',
+        4,
+      ],
+      ['the list holds an empty element past every declared total', list(4, 4) + '<div data-index="4"></div>', '', 4],
+    ])('exports when %s', async (_case, later, outside, count) => {
+      expect(await readWhile(later, outside)).toEqual(Array.from({ length: count }, (_, i) => `content ${i}`));
+    });
+  });
+
   // The scrolling alone takes 400 rounds each way here, so a bound shared with it left almost nothing
   // for the wait at the bottom (#200).
   describe('a running answer at the end of a very long conversation', () => {
     afterEach(() => vi.useRealTimers());
 
     /** Runs the walk on fake time; `onBottom` fires once, when the downward pass arrives. */
-    const longChat = (onBottom: (last: Turn, container: { scrollHeight: number }) => void) => {
+    const longChat = (
+      onBottom: (last: Turn, container: { scrollHeight: number }) => void,
+      { count = 500, firstHeight, alwaysRendered }: { count?: number; firstHeight?: number; alwaysRendered?: boolean } = {},
+    ) => {
       vi.useFakeTimers();
-      const turns = alternating(500);
-      const last = (turns[499] = { ...turns[499], streamNeverSettles: true });
+      const turns = alternating(count);
+      const last = (turns[count - 1] = { ...turns[count - 1], streamNeverSettles: true, alwaysRendered });
       const doc = makeWindowedDoc({ turns, clientHeight: 250 });
-      const container = doc.querySelector(selectors.scrollContainer) as HTMLElement;
-      expect(container.scrollHeight / (container.clientHeight / 2)).toBe(400);
+      const container = doc.querySelector(selectors.scrollContainer) as unknown as { -readonly [K in keyof HTMLElement]: HTMLElement[K] };
+      expect(container.scrollHeight / (container.clientHeight / 2)).toBeGreaterThanOrEqual(400);
+      if (firstHeight) container.scrollHeight = firstHeight;
       let sawTop = false;
       const watch = setInterval(() => {
         if (container.scrollTop === 0) sawTop = true;
@@ -731,16 +801,44 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       await read;
     });
 
-    it('still fails about 60 s after the bottom when the answer never finishes', async () => {
+    // 225 px a round outruns the 125 px step, so the walk never comes near the bottom again (#204).
+    it.each([
+      ['keeps its height', 0],
+      ['grows faster than the walk scrolls', 225],
+    ])('still fails about 60 s after the bottom when the answer never finishes and %s', async (_case, growth) => {
       let arrived = 0;
       let failed = 0;
-      const reading = longChat(() => (arrived = Date.now()));
+      const reading = longChat(
+        (_last, container) => {
+          arrived = Date.now();
+          const grow = setInterval(() => (container.scrollHeight += growth), 150);
+          setTimeout(() => clearInterval(grow), 400_000);
+        },
+        { alwaysRendered: true },
+      );
       reading.catch(() => (failed = Date.now()));
       const failure = expect(reading).rejects.toThrow(ERR_CLAUDE_STREAMING_SETTLE_TIMED_OUT);
       await vi.runAllTimersAsync();
       await failure;
       expect(arrived).toBeGreaterThan(0);
       expect(Math.abs(failed - arrived - 60_000)).toBeLessThan(1000);
+    });
+
+    // The rest of the list takes 480 more rounds, which the 400-round wait must not pay for.
+    it.each([
+      ['a finished answer', 0],
+      ['an answer that finishes 10 s later', 10_000],
+    ])('exports a list whose height is corrected at the bottom, with %s', async (_case, finishAfter) => {
+      const reading = longChat(
+        (last, container) => {
+          container.scrollHeight = 700 * TURN_H;
+          setTimeout(() => (last.streamNeverSettles = false), finishAfter);
+        },
+        { count: 700, firstHeight: 100 * TURN_H, alwaysRendered: true },
+      );
+      const read = expect(reading).resolves.toHaveLength(700);
+      await vi.runAllTimersAsync();
+      await read;
     });
   });
 
