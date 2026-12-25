@@ -862,6 +862,23 @@ describe('collectVirtualizedTurns — recycling message list', () => {
       expect(Math.abs(failed - leftTop - 60_000)).toBeLessThan(2000);
     });
 
+    it('exports when the answer stops growing just before the walk has been behind for 60 s', async () => {
+      const reading = longChat((last) => setTimeout(() => (last.streamNeverSettles = false), 10_000), {
+        alwaysRendered: true,
+        onStart: (container) => {
+          const watchTop = setInterval(() => {
+            if (container.scrollTop > 0) return;
+            clearInterval(watchTop);
+            const grow = setInterval(() => (container.scrollHeight += 225), 150);
+            setTimeout(() => clearInterval(grow), 58_500);
+          }, 50);
+        },
+      });
+      const read = expect(reading).resolves.toHaveLength(500);
+      await vi.runAllTimersAsync();
+      await read;
+    });
+
     // Regaining the distance takes 480 rounds, more than the 400 that falling behind may last.
     // A second correction in that time, small or larger than the distance regained, must not pass for
     // an answer that is still outrunning the walk.

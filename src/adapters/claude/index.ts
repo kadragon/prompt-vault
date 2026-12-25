@@ -1438,7 +1438,8 @@ export async function collectVirtualizedTurns(doc: Document, options: WalkOption
  * An answer can also outrun the walk before it ever reached the bottom. The same bound then counts
  * consecutive rounds in which the bottom is no nearer than `WALK_TREND_ROUNDS` earlier. Only growth
  * that goes on keeps that up: after a list is corrected to a greater height, however much, the walk
- * is nearer again within that many rounds.
+ * is nearer again within that many rounds. The count never ends a walk that is gaining on the bottom
+ * at that moment, because the growth may just have stopped.
  *
  * Deliberately NOT ended early on the declared row total, even though `collectVirtualizedTurns`
  * now reads one — "every position is filled" is not "every turn is finished". The bottom pass
@@ -1496,7 +1497,8 @@ async function walk(
       recentDistances.push(belowViewport);
       const isBehind = belowViewport >= (earlier ?? belowViewport) && motion.isAnswerRunning?.();
       behindRounds = isBehind ? behindRounds + 1 : 0;
-      if (behindRounds > (maxSteps ?? STREAM_SETTLE_MAX_STEPS)) return false;
+      const isCatchingUp = belowViewport < Math.max(...recentDistances);
+      if (behindRounds > (maxSteps ?? STREAM_SETTLE_MAX_STEPS) && !isCatchingUp) return false;
     }
     motion.step(container);
     await delay(stepDelayMs);
