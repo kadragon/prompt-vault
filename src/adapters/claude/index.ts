@@ -464,35 +464,75 @@ function documentOrigin(root: ParentNode): string {
   return origin && origin !== 'null' ? origin : 'https://claude.ai';
 }
 
+/** One list a conversation can be opened from, and what a failure is called there. */
+interface ConversationList {
+  /** Get the list on screen if it is not, and return the link to the conversation, or null. */
+  findLink: (id: string, pollMs: number, timeoutMs: number) => Promise<HTMLAnchorElement | null>;
+  urlMalformed: string;
+  linkMissing: string;
+  timedOut: string;
+}
+
 /**
- * Open a selected sidebar conversation in place and wait for both the target route and a
+ * Open a listed conversation in place and wait for both the target route and a
  * changed rendered turn signature. Clicking the verified anchor keeps the shared bulk panel
  * alive across Claude's SPA navigation; assigning `location` would reload it away.
  */
-async function openConversation(url: string, opts: OpenConversationOptions = {}): Promise<void> {
-  const { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS } = opts;
+async function openFromList(
+  list: ConversationList,
+  url: string,
+  { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS }: OpenConversationOptions,
+): Promise<void> {
   const target = resolveConversationHref(url, location.origin);
   if (!target) {
-    throw new ExtractionError(ERR_CLAUDE_OPEN_URL_MALFORMED);
+    throw new ExtractionError(list.urlMalformed);
   }
 
   if (location.pathname === `/chat/${target.id}` && hasRenderedMessages()) return;
 
-  // Reveal before searching. `findSidebarAnchor` only ever sees anchors already rendered, and
-  // the 2026-08-09 measurement (20 links, no recycling) attests that today's sidebar renders
-  // them all — but says nothing about a much longer one. Stepping the measured scroll port once
-  // is the same walk the panel's own "Load more" performs, so a target below the fold is
-  // materialized rather than reported as missing. One retry, not a loop: the loader already
-  // walks to the end of the port itself, so a second pass could only repeat the first.
-  const anchor = findSidebarAnchor(target.id) ?? (await revealSidebarAnchor(target.id, pollMs, timeoutMs));
+  const anchor = await list.findLink(target.id, pollMs, timeoutMs);
   if (!anchor) {
-    throw new ExtractionError(ERR_CLAUDE_OPEN_LINK_MISSING);
+    throw new ExtractionError(list.linkMissing);
   }
 
+  // Taken only now: finding the link can take seconds, and a chat that changed meanwhile would
+  // look like the target having replaced it.
   const beforeSignature = messageSignature();
   anchor.click();
   if (await waitForOpenedConversation(target.id, beforeSignature, pollMs, timeoutMs)) return;
-  throw new ExtractionError(ERR_CLAUDE_OPEN_TIMED_OUT);
+  throw new ExtractionError(list.timedOut);
+}
+
+/** The link to conversation `id` among the `linkSelector` matches in `surface`, or null. */
+function findConversationLink(surface: Element | null, linkSelector: string, id: string): HTMLAnchorElement | null {
+  if (!surface) return null;
+  for (const anchor of surface.querySelectorAll<HTMLAnchorElement>(linkSelector)) {
+    const href = anchor.getAttribute('href');
+    const resolved = href ? resolveConversationHref(href, location.origin) : null;
+    if (resolved?.id === id) return anchor;
+  }
+  return null;
+}
+
+/** Open a conversation from the persistent sidebar. */
+async function openConversation(url: string, opts: OpenConversationOptions = {}): Promise<void> {
+  await openFromList(
+    {
+      // Reveal before giving up. `findSidebarAnchor` only ever sees anchors already rendered, and
+      // the 2026-08-09 measurement (20 links, no recycling) attests that today's sidebar renders
+      // them all — but says nothing about a much longer one. Stepping the measured scroll port once
+      // is the same walk the panel's own "Load more" performs, so a target below the fold is
+      // materialized rather than reported as missing. One retry, not a loop: the loader already
+      // walks to the end of the port itself, so a second pass could only repeat the first.
+      findLink: async (id, pollMs, timeoutMs) =>
+        findSidebarAnchor(id) ?? (await revealSidebarAnchor(id, pollMs, timeoutMs)),
+      urlMalformed: ERR_CLAUDE_OPEN_URL_MALFORMED,
+      linkMissing: ERR_CLAUDE_OPEN_LINK_MISSING,
+      timedOut: ERR_CLAUDE_OPEN_TIMED_OUT,
+    },
+    url,
+    opts,
+  );
 }
 
 /**
@@ -563,53 +603,29 @@ async function revealSidebarAnchor(
 }
 
 function findSidebarAnchor(id: string): HTMLAnchorElement | null {
-  const sidebar = resolveSidebar(document);
-  if (!sidebar) return null;
-  for (const anchor of sidebar.querySelectorAll<HTMLAnchorElement>(selectors.sidebarConversationLink)) {
-    const href = anchor.getAttribute('href');
-    const resolved = href ? resolveConversationHref(href, location.origin) : null;
-    if (resolved?.id === id) return anchor;
-  }
-  return null;
+  return findConversationLink(resolveSidebar(document), selectors.sidebarConversationLink, id);
 }
 
 /** Open a Project member through the same measured `/chat/<id>` route and wait for its render. */
 async function openProjectConversation(url: string, opts: OpenConversationOptions = {}): Promise<void> {
-  const { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS } = opts;
-  const target = resolveConversationHref(url, location.origin);
-  if (!target) {
-    throw new ExtractionError(ERR_CLAUDE_PROJECT_OPEN_URL_MALFORMED);
-  }
-
-  if (location.pathname === `/chat/${target.id}` && hasRenderedMessages()) return;
-
-  // The ROUTE decides whether the project home still has to be restored. A rendered table is
-  // not proof of it: an assistant markdown table also matches `main table` from a `/chat/<id>`
-  // page, which would skip the return and fail every remaining member of the batch.
-  if (!matchesProject(currentPageUrl())) {
-    await returnToProjectHome(activeProjectHomeUrl, pollMs, timeoutMs);
-  }
-
-  const anchor = findProjectConversationAnchor(target.id);
-  if (!anchor) {
-    throw new ExtractionError(ERR_CLAUDE_PROJECT_OPEN_LINK_MISSING);
-  }
-
-  const beforeSignature = messageSignature();
-  anchor.click();
-  if (await waitForOpenedConversation(target.id, beforeSignature, pollMs, timeoutMs)) return;
-  throw new ExtractionError(ERR_CLAUDE_PROJECT_OPEN_TIMED_OUT);
-}
-
-function findProjectConversationAnchor(id: string): HTMLAnchorElement | null {
-  const table = resolveProjectTable(document);
-  if (!table) return null;
-  for (const anchor of table.querySelectorAll<HTMLAnchorElement>(selectors.projectConversationLink)) {
-    const href = anchor.getAttribute('href');
-    const resolved = href ? resolveConversationHref(href, location.origin) : null;
-    if (resolved?.id === id) return anchor;
-  }
-  return null;
+  await openFromList(
+    {
+      findLink: async (id, pollMs, timeoutMs) => {
+        // The ROUTE decides whether the project home still has to be restored. A rendered table is
+        // not proof of it: an assistant markdown table also matches `main table` from a `/chat/<id>`
+        // page, which would skip the return and fail every remaining member of the batch.
+        if (!matchesProject(currentPageUrl())) {
+          await returnToProjectHome(activeProjectHomeUrl, pollMs, timeoutMs);
+        }
+        return findConversationLink(resolveProjectTable(document), selectors.projectConversationLink, id);
+      },
+      urlMalformed: ERR_CLAUDE_PROJECT_OPEN_URL_MALFORMED,
+      linkMissing: ERR_CLAUDE_PROJECT_OPEN_LINK_MISSING,
+      timedOut: ERR_CLAUDE_PROJECT_OPEN_TIMED_OUT,
+    },
+    url,
+    opts,
+  );
 }
 
 /**
@@ -809,43 +825,23 @@ function hasReadableRecentsConversations(): boolean {
 
 /** Open a `/recents` member through the measured `/chat/<id>` route and wait for its render. */
 async function openRecentsConversation(url: string, opts: OpenConversationOptions = {}): Promise<void> {
-  const { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS } = opts;
-  const target = resolveConversationHref(url, location.origin);
-  if (!target) {
-    throw new ExtractionError(ERR_CLAUDE_OPEN_URL_MALFORMED);
-  }
-
-  if (location.pathname === `/chat/${target.id}` && hasRenderedMessages()) return;
-
-  // The ROUTE decides whether `/recents` still has to be restored, never a rendered table: an
-  // assistant markdown table also matches `main table` from a `/chat/<id>` page, and trusting it
-  // would skip the return and fail every remaining member of the batch.
-  if (!matchesRecents(currentPageUrl()) || !hasReadableRecentsConversations()) {
-    await returnToRecents(pollMs, timeoutMs);
-  }
-
-  const anchor = findRecentsConversationAnchor(target.id);
-  if (!anchor) {
-    throw new ExtractionError(ERR_CLAUDE_RECENTS_LINK_MISSING);
-  }
-
-  const beforeSignature = messageSignature();
-  // Clicking the verified anchor keeps the shared bulk panel alive across Claude's SPA
-  // navigation; assigning `location` would reload it away.
-  anchor.click();
-  if (await waitForOpenedConversation(target.id, beforeSignature, pollMs, timeoutMs)) return;
-  throw new ExtractionError(ERR_CLAUDE_OPEN_TIMED_OUT);
-}
-
-function findRecentsConversationAnchor(id: string): HTMLAnchorElement | null {
-  const table = resolveRecentsTable(document);
-  if (!table) return null;
-  for (const anchor of table.querySelectorAll<HTMLAnchorElement>(selectors.recentsConversationLink)) {
-    const href = anchor.getAttribute('href');
-    const resolved = href ? resolveConversationHref(href, location.origin) : null;
-    if (resolved?.id === id) return anchor;
-  }
-  return null;
+  await openFromList(
+    {
+      findLink: async (id, pollMs, timeoutMs) => {
+        // As for a project, the ROUTE decides whether `/recents` still has to be restored, never a
+        // rendered table.
+        if (!matchesRecents(currentPageUrl()) || !hasReadableRecentsConversations()) {
+          await returnToRecents(pollMs, timeoutMs);
+        }
+        return findConversationLink(resolveRecentsTable(document), selectors.recentsConversationLink, id);
+      },
+      urlMalformed: ERR_CLAUDE_OPEN_URL_MALFORMED,
+      linkMissing: ERR_CLAUDE_RECENTS_LINK_MISSING,
+      timedOut: ERR_CLAUDE_OPEN_TIMED_OUT,
+    },
+    url,
+    opts,
+  );
 }
 
 /** Member opens accept either history alias; the final return honors its supplied home URL. */
