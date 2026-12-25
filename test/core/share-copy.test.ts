@@ -685,6 +685,15 @@ describe('emphasis guards in the share copy', () => {
     );
   });
 
+  it('drops a guard with the emphasis it guarded', () => {
+    const before = prose('<p>님<em><code>김 </code></em>철수</p>');
+    expect(before).toBe('님<!-- -->*`김 `*<!-- -->철수');
+    expect(share(before, { manualTerms: ['김 철수'] })).toBe('님[REDACTED]');
+    const after = prose('<p>김<em><code> 철수</code></em>님</p>');
+    expect(after).toBe('김<!-- -->*` 철수`*<!-- -->님');
+    expect(share(after, { manualTerms: ['김 철수'] })).toBe('[REDACTED]님');
+  });
+
   it('does not step over the same characters when the page shows them in code', () => {
     const email = prose('<p><strong>“a”</strong>b <code>foo&lt;!-- --&gt;bar@x.io</code></p>');
     expect(share(email)).toBe('**“a”**<!-- -->b `foo<!-- -->[EMAIL]`');

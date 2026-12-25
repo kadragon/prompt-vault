@@ -1,18 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { escapeMarkdownBlock, escapeMarkdownText, escapeMarkerName, replaceEmphasisGuards } from '../../src/core/markdown-escape';
+import { escapeMarkdownBlock, escapeMarkdownText, splitEmphasisGuards } from '../../src/core/markdown-escape';
 
-describe('escapeMarkerName', () => {
-  it('leaves an ordinary name as it is', () => {
-    expect(escapeMarkerName('report_v2 [final] *new* (1).pdf')).toBe('report_v2 [final] *new* (1).pdf');
+describe('splitEmphasisGuards', () => {
+  it('keeps a file name that spells a guard, and is not misled by a backtick in one', () => {
+    const marker = '[File: draft<!-- -->final.txt]\n\n[Artifact: it`s (MD)]';
+    expect(splitEmphasisGuards(`${marker}\n\n**a:**<!-- -->b \`c\``).text).toBe(`${marker}\n\n**a:**b \`c\``);
   });
 
-  it('keeps a name from passing for a guard or hiding one', () => {
-    for (const name of ['draft<!-- -->final.txt', 'a\\<!-- -->b', 'a\\\\<!-- -->b']) {
-      const marker = `[File: ${escapeMarkerName(name)}]`;
-      expect(replaceEmphasisGuards(marker)).toBe(marker);
-    }
-    const marker = `[Artifact: ${escapeMarkerName('it`s')}]`;
-    expect(replaceEmphasisGuards(`${marker}\n\n**a:**<!-- -->b \`c\``)).toBe(`${marker}\n\n**a:**b \`c\``);
+  it('keeps one in a code block that holds blank lines, in a list or not', () => {
+    const block = '- item\n\n  ```js\n  *<!-- -->*\n\n  *<!-- -->*\n  ```\n\n```\n```\n\n````\n```\n\n*<!-- -->*\n````';
+    expect(splitEmphasisGuards(`${block}\n\n이<!-- -->**“a”**`).text).toBe(`${block}\n\n이**“a”**`);
   });
 });
 

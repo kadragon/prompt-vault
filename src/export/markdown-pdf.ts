@@ -23,7 +23,7 @@
 // last, on prose runs only (code bodies and hrefs are never escaped upstream).
 
 import type { Content, TableCell } from 'pdfmake/interfaces';
-import { replaceEmphasisGuards } from '../core/markdown-escape';
+import { splitEmphasisGuards } from '../core/markdown-escape';
 
 /** Inline styling accumulated by nesting (`**[a *b* ](url)**`). */
 interface Marks {
@@ -46,7 +46,7 @@ interface Marks {
 export function renderMarkdown(body: string): Content[] {
   // `matchEmphasis` pairs delimiters without CommonMark's punctuation rule, so the guards
   // that rule calls for would only print here.
-  return renderBlocks(replaceEmphasisGuards(body).split('\n'));
+  return renderBlocks(splitEmphasisGuards(body).text.split('\n'));
 }
 
 // ---------------------------------------------------------------- block layer

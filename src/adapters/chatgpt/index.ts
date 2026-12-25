@@ -25,7 +25,7 @@ import {
   ERR_TURNS_UNREADABLE,
 } from '../../strings';
 import type { ConversationAdapter, OpenConversationOptions } from '../types';
-import { escapeMarkdownBlock, escapeMarkerName } from '../../core/markdown-escape';
+import { escapeMarkdownBlock } from '../../core/markdown-escape';
 import { matches, matchesProject } from './matches';
 import { proseToMarkdown, type ProseOptions } from './prose';
 import { selectors } from './selectors';
@@ -720,7 +720,7 @@ function fileMarkers(el: Element): string {
   return Array.from(el.querySelectorAll(selectors.attachmentTile))
     .map((tile) => tile.getAttribute('aria-label')?.trim())
     .filter((name): name is string => Boolean(name))
-    .map((name) => `[File: ${escapeMarkerName(name)}]`)
+    .map((name) => `[File: ${name}]`)
     .join('\n\n');
 }
 

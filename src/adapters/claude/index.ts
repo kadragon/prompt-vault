@@ -48,7 +48,7 @@ import {
   errClaudeUnreadableRowsMessage,
 } from '../../strings';
 import { blockToMarkdown, htmlToMarkdown } from '../../core/html-to-markdown';
-import { escapeMarkdownBlock, escapeMarkerName } from '../../core/markdown-escape';
+import { escapeMarkdownBlock } from '../../core/markdown-escape';
 import type { ConversationAdapter, LoadMoreOptions, OpenConversationOptions } from '../types';
 import { matches, matchesProject, matchesRecents } from './matches';
 import { selectors, TITLE_SUFFIX } from './selectors';
@@ -1925,7 +1925,7 @@ function artifactMarkers(row: Element): string {
     if (titles.length !== 1 || kinds.length !== 1 || !title || !kind) {
       throw new ExtractionError(ERR_CLAUDE_ARTIFACT_METADATA_UNREADABLE);
     }
-    markers.push(`[Artifact: ${escapeMarkerName(title)} (${artifactFormatToken(kind)})]`);
+    markers.push(`[Artifact: ${title} (${artifactFormatToken(kind)})]`);
   }
   return markers.join('\n\n');
 }
@@ -1990,7 +1990,7 @@ function attachmentMarkers(row: Element): string {
         : (tile.textContent ?? '').trim(),
     )
     .filter((name): name is string => Boolean(name))
-    .map((name) => `[File: ${escapeMarkerName(name)}]`)
+    .map((name) => `[File: ${name}]`)
     .join('\n\n');
 }
 

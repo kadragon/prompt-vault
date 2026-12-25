@@ -101,13 +101,6 @@ describe('chatgptAdapter.extract — shapes the fixtures do not hold', () => {
     expect(convo.messages[0].content).toBe('[File: pasted text (1).txt]');
   });
 
-  it('escapes a file name that spells an empty comment, so no export drops it', async () => {
-    const convo = await extractHtml(
-      page('T', turn('t1', userUnit('u1', null, fileTile('a&lt;!-- --&gt;b.txt')), assistantUnit('a1 a1', '<p>ok</p>'))),
-    );
-    expect(convo.messages[0].content).toBe('[File: a\\<!-- -->b.txt]');
-  });
-
   it('describes an image-only user turn — no bubble at all — instead of dropping it', async () => {
     const convo = await extractHtml(
       page('T', turn('t1', userUnit('u1', null, IMAGE_TILE), assistantUnit('a1 a1', '<p>a tree</p>'))),

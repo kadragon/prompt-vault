@@ -6,11 +6,11 @@
 // here may claim the result is anonymized.
 
 import type { Conversation, Message } from './conversation';
-import { EMPHASIS_GUARD, replaceEmphasisGuards } from './markdown-escape';
+import { EMPHASIS_GUARD, splitEmphasisGuards } from './markdown-escape';
 
 export type ShareCandidateKind = 'email' | 'phone';
 
-/** A detected value in one message's `content`, as a half-open `[start, end)` span. */
+/** A detected value in one message's `content` without its emphasis guards, as a half-open `[start, end)` span. */
 export interface ShareCandidate {
   kind: ShareCandidateKind;
   text: string;
@@ -37,11 +37,6 @@ const TOKEN: Record<ShareCandidateKind | 'term', string> = {
   term: '[REDACTED]',
 };
 
-// What the patterns below see in place of an emphasis guard: as long, so offsets still fit the
-// content, and never page text. Searching for the guard itself would also match a `<!-- -->`
-// the page shows in code, and let a term like `-` match inside a guard and break it open.
-const GUARD_MARK = '\0'.repeat(EMPHASIS_GUARD.length);
-
 // The common `local@domain.tld` shape. Domain labels are dot-separated so a
 // sentence-ending period is never swallowed into the match. The local part has to
 // read two spellings of the same address, because content is adapter Markdown:
@@ -53,8 +48,7 @@ const GUARD_MARK = '\0'.repeat(EMPHASIS_GUARD.length);
 //     delimiters around `**a@x.io**`, `~~a@x.io~~` or inline code stay outside the
 //     match and still render. Any other backslash before a local-part character
 //     (`a\qb@x.io`, raw text) is taken too; one before `[` is not, so the escaped
-//     brackets of `\[a@x.io\]` stay balanced. An emphasis guard may sit in that run, so
-//     `**john.**<!-- -->doe@x.io` is masked whole.
+//     brackets of `\[a@x.io\]` stay balanced.
 // A match never starts right after an odd run of backslashes: that backslash is the second
 // half of an escaped `\\` pair (`C:\\Users\\kim@x.io`), and taking it would drop a
 // backslash from the rendered text.
@@ -68,12 +62,10 @@ const GUARD_MARK = '\0'.repeat(EMPHASIS_GUARD.length);
 // review modal recomputes on every change. A left-boundary lookbehind was tried first
 // and dropped: it missed the second of two touching addresses (`a@x.com.b@y.com`) and
 // left runs broken by `* ' \` quadratic.
-// `[^\s@\0]` leaves GUARD_MARK to its own branch: a run of marks that either branch could take
-// would be tried in every split.
 const LOCAL_CHARS = String.raw`A-Za-z0-9._%+\-\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F`;
 const LOCAL_ATOM = String.raw`(?:[${LOCAL_CHARS}]|\\[${LOCAL_CHARS}_*~|'\`])+`;
 const EMAIL = new RegExp(
-  String.raw`(?=(?:${GUARD_MARK}|[^\s@\0]){1,128}@)(?<!(?:^|[^\\])(?:\\\\)*\\)${LOCAL_ATOM}(?:(?:[*~|'\`]|${GUARD_MARK})+${LOCAL_ATOM})*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
+  String.raw`(?=[^\s@]{1,128}@)(?<!(?:^|[^\\])(?:\\\\)*\\)${LOCAL_ATOM}(?:[*~|'\`]+${LOCAL_ATOM})*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
   'g',
 );
 
@@ -116,13 +108,11 @@ const DETECTORS: ReadonlyArray<[ShareCandidateKind, RegExp]> = [
 export function findShareCandidates(conversation: Conversation): ShareCandidate[] {
   const candidates: ShareCandidate[] = [];
   conversation.messages.forEach((message, messageIndex) => {
-    const content = replaceEmphasisGuards(message.content, GUARD_MARK);
+    const { text: content } = splitEmphasisGuards(message.content);
     for (const [kind, pattern] of DETECTORS) {
       for (const match of content.matchAll(pattern)) {
         const start = match.index;
-        const end = start + match[0].length;
-        const text = match[0].replaceAll(GUARD_MARK, '');
-        candidates.push({ kind, text, messageIndex, start, end });
+        candidates.push({ kind, text: match[0], messageIndex, start, end: start + match[0].length });
       }
     }
   });
@@ -200,9 +190,9 @@ function maskCandidates(
   let masked = 0;
   const messages: Message[] = conversation.messages.map((message, messageIndex) => {
     const spans = spansByMessage[messageIndex];
-    const content = replaceEmphasisGuards(message.content, GUARD_MARK);
+    const { text: content, guards } = splitEmphasisGuards(message.content);
     for (const pattern of termPatterns) spans.push(...termSpans(content, pattern));
-    const replaced = replaceSpans(message.content, spans);
+    const replaced = replaceSpans(content, spans, guards);
     masked += replaced.count;
     return { role: message.role, content: replaced.text };
   });
@@ -291,8 +281,7 @@ const WHITESPACE = /^\s$/;
 // the reader `김 철수` all the same. A backtick run may come before the `*` run and, only
 // when that `*` run is not empty, after it as well: two runs that could meet would let a
 // failed match try every split of a long backtick run.
-// Emphasis guards are invisible too: one may sit beside a `*` run, and one on each side of it.
-const TERM_GAP_SIDE = `\`*(\\*{0,3})(?:${GUARD_MARK}\\*{0,3})*(?:(?<=\\*)\`+)?`;
+const TERM_GAP_SIDE = '`*(\\*{0,3})(?:(?<=\\*)`+)?';
 const TERM_WORD_GAP = `${TERM_GAP_SIDE}\\s+${TERM_GAP_SIDE}`;
 // The four i letters match one another per character: whole-term casing alone cannot reach a
 // mixed form like `Işık` from `ışık` or `IŞIK`, and a Turkish name is often written that way.
@@ -303,7 +292,6 @@ const LATIN_WORD_CHAR = new RegExp(`^${LATIN_WORD_CLASS}$`);
 
 // Every occurrence of one term, overlapping ones included (`아아` twice in `아아아`):
 // the scan restarts one code unit past each match start instead of past its end.
-// `content` holds GUARD_MARK for each emphasis guard.
 function termSpans(content: string, pattern: RegExp): Span[] {
   const spans: Span[] = [];
   pattern.lastIndex = 0;
@@ -314,8 +302,7 @@ function termSpans(content: string, pattern: RegExp): Span[] {
       if (match[g]) gapStars.push([match.indices![g]![0], -match[g].length]);
       if (match[g + 1]) gapStars.push([match.indices![g + 1]![0], match[g + 1].length]);
     }
-    const end = match.index + match[0].length;
-    spans.push({ start: match.index, end, token: TOKEN.term, gapStars });
+    spans.push({ start: match.index, end: match.index + match[0].length, token: TOKEN.term, gapStars });
     // Step one code point, not one code unit: under the `u` flag a lastIndex inside a
     // surrogate pair snaps back to the pair's start, so `+ 1` on a match that starts with an
     // emoji or `𠮷` would rematch the same spot forever.
@@ -360,7 +347,10 @@ function escapeRegExp(text: string): string {
 // touches the span's other side within the same code span, against its backtick, goes with
 // it instead (`` `*김* 철수` ``), since half a literal wrapper is the same stray `*` to a
 // reader. A twin anywhere else may be an operator (`` `x = a *b* c` ``) and stays.
-function replaceSpans(content: string, spans: Span[]): { text: string; count: number } {
+// Every rule here reads the text without its emphasis guards. `guards` says where they were, and
+// one goes back only between two characters that both stay: beside a token's bracket, which is
+// punctuation, a `*` run needs none.
+function replaceSpans(content: string, spans: Span[], guards: readonly number[]): { text: string; count: number } {
   const merged: Array<Omit<Span, 'gapStars'> & { stars: Map<number, number> }> = [];
   for (const span of [...spans].sort((a, b) => a.start - b.start || b.end - a.end)) {
     const last = merged.at(-1);
@@ -373,6 +363,17 @@ function replaceSpans(content: string, spans: Span[]): { text: string; count: nu
   const code = codeRanges(content);
   let out = '';
   let cursor = 0;
+  let guard = 0;
+  const kept = (from: number, to: number): string => {
+    let text = '';
+    let at = from;
+    for (; guards[guard] < to; guard++) {
+      if (guards[guard] <= from) continue;
+      text += content.slice(at, guards[guard]) + EMPHASIS_GUARD;
+      at = guards[guard];
+    }
+    return text + content.slice(at, to);
+  };
   for (let i = 0; i < merged.length; ) {
     let j = i;
     while (merged[j + 1]?.start === merged[j].end) j++;
@@ -548,12 +549,12 @@ function replaceSpans(content: string, spans: Span[]): { text: string; count: nu
       }
     }
 
-    out += content.slice(cursor, head) + fenceBefore + '*'.repeat(openers) + run.map((span) => span.token).join('');
+    out += kept(cursor, head) + fenceBefore + '*'.repeat(openers) + run.map((span) => span.token).join('');
     out += '*'.repeat(closers) + fenceAfter;
     cursor = tail;
     i = j + 1;
   }
-  return { text: out + content.slice(cursor), count: merged.length };
+  return { text: out + kept(cursor, content.length), count: merged.length };
 }
 
 // Openers minus closers a run of touching spans swallowed, or null when re-emitting them is

@@ -70,9 +70,12 @@ function isBoundary(ch: string): boolean {
   return isWhitespace(ch) || isPunctuation(ch);
 }
 
-// Escapes, code (inline or fenced) and unpaired backtick runs are consumed whole, so a page's
-// own `<!-- -->` stays: it is either escaped or inside code.
-const TOKEN_SCAN = /\\[\s\S]|(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|`+|<!-- -->|\*+/g;
+// Escapes and code are consumed whole, so the page's own `<!-- -->` stays: it is behind a
+// backslash, inside code, or, in a file name an adapter wrote as it is, not beside a `*` run as
+// every guard is. A fenced block may hold blank lines. An inline span may not, so an odd
+// backtick in such a name reaches no further than its own paragraph.
+const TOKEN_SCAN =
+  /\\[\s\S]|(`{3,})[^`\n]*(?:\n[\s\S]*?)??\n[ \t>]*\1(?!`)|(`+)(?!`)(?:(?!\n\s*\n)[\s\S])*?(?<!`)\2(?!`)|`+|(?<=\*)<!-- -->|<!-- -->(?=\*)|\*+/g;
 
 /**
  * Every `*` run a parser reads as a delimiter: not an escaped `*`, and not one inside code.
@@ -92,19 +95,20 @@ export function delimiterRuns(markdown: string): Array<{ twoWay: boolean }> {
 }
 
 /**
- * Swap every EMPHASIS_GUARD for `replacement`: nothing, for output no CommonMark parser reads.
- * The same characters in code or behind a backslash are the page's own and stay.
+ * `markdown` without its emphasis guards, for a reader that is no CommonMark parser, and where in
+ * that text each one stood. The same characters written by the page itself stay — see TOKEN_SCAN.
  */
-export function replaceEmphasisGuards(markdown: string, replacement = ''): string {
-  return markdown.replace(TOKEN_SCAN, (token) => (token === EMPHASIS_GUARD ? replacement : token));
-}
-
-/**
- * A name an adapter puts in a marker (`[File: name]`) otherwise as it is. Only what would be
- * mistaken for an EMPHASIS_GUARD, or hide a real one behind a stray code span, is escaped.
- */
-export function escapeMarkerName(name: string): string {
-  return name.replace(/(\\*)(`|<(?=!))/g, '$1$1\\$2');
+export function splitEmphasisGuards(markdown: string): { text: string; guards: number[] } {
+  let text = '';
+  let from = 0;
+  const guards: number[] = [];
+  for (const { 0: token, index } of markdown.matchAll(TOKEN_SCAN)) {
+    if (token !== EMPHASIS_GUARD) continue;
+    text += markdown.slice(from, index);
+    from = index + token.length;
+    guards.push(text.length);
+  }
+  return { text: text + markdown.slice(from), guards };
 }
 
 /**

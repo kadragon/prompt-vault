@@ -27,7 +27,7 @@ import {
   errGeminiExchangesDroppedMessage,
 } from '../../strings';
 import { htmlToMarkdown } from '../../core/html-to-markdown';
-import { escapeMarkdownBlock, escapeMarkerName } from '../../core/markdown-escape';
+import { escapeMarkdownBlock } from '../../core/markdown-escape';
 import {
   advanceScrollPort,
   delay,
@@ -1303,7 +1303,7 @@ function readAttachmentMarkers(query: Element): string | null {
       if (!file) return '';
       const name = file.querySelector(selectors.filenameLabel)?.textContent?.trim();
       const extension = file.querySelector(selectors.extensionLabel)?.textContent?.trim().toLowerCase();
-      return name && extension ? `[File: ${escapeMarkerName(`${name}.${extension}`)}]` : '';
+      return name && extension ? `[File: ${name}.${extension}]` : '';
   });
   return markers.every(Boolean) ? markers.join('\n\n') : null;
 }
