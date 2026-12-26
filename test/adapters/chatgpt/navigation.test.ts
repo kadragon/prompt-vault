@@ -94,6 +94,25 @@ describe('chatgptAdapter.openProjectConversation', () => {
     expect(page.doc.querySelector('[data-chatgpt-search-message-ids]')?.getAttribute('data-chatgpt-search-message-ids')).toBe('conv-b');
   });
 
+  it('uses the project list even when the current answer links to the next chat', async () => {
+    const page = installLivePage(`${PROJECT}/c/conv-a`, conversationBody('conv-a'));
+    page.doc.querySelector('[data-chatgpt-search-message-ids]')!.innerHTML =
+      `<a href="${PROJECT}/c/conv-b" target="_blank">Related conversation</a>`;
+    const clicks: string[] = [];
+    page.doc.addEventListener('click', (event) => {
+      event.preventDefault();
+      clicks.push((event.target as Element).getAttribute('href')!);
+    });
+    wireNavigation(page);
+
+    await chatgptAdapter.openProjectConversation!(`https://chatgpt.com${PROJECT}/c/conv-b`, {
+      pollMs: 0,
+      timeoutMs: 100,
+    });
+    expect(clicks).toEqual([`${PROJECT}-demo/project`, `${PROJECT}/c/conv-b`]);
+    expect(location.pathname).toBe(`${PROJECT}-demo/c/conv-b`);
+  });
+
   it('waits for the target row when the home list renders its first rows before it', async () => {
     const page = installLivePage(`${PROJECT}-demo/c/conv-a`, conversationBody('conv-a'));
     wireNavigation(page);
@@ -145,6 +164,19 @@ describe('chatgptAdapter.openProjectConversation', () => {
 });
 
 describe('chatgptAdapter.openProjectHome', () => {
+  it('never clicks a project link in an answer when the header back link is missing', async () => {
+    const page = installLivePage(`${PROJECT}/c/conv-a`, `<main>${unit('conv-a')}</main>`);
+    const message = page.doc.querySelector('[data-chatgpt-search-message-ids]')!;
+    message.innerHTML = `<a href="${HOME_PATH}">Project</a>`;
+    const click = vi.fn((event: Event) => event.preventDefault());
+    message.addEventListener('click', click);
+
+    await expect(
+      chatgptAdapter.openProjectHome!(`https://chatgpt.com${HOME_PATH}`, { pollMs: 0, timeoutMs: 50 }),
+    ).rejects.toBeInstanceOf(ExtractionError);
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it('is not on the project home until its conversation list has rendered', async () => {
     // The path already matches but the list is empty, and the page offers no way back.
     const page = installLivePage(HOME_PATH, '<main><section><ol></ol></section></main>');
