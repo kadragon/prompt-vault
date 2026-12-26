@@ -109,6 +109,7 @@ const NAV_SCROLL_STEP_FRACTION = 0.9;
 const NAV_STABLE_ROUNDS = 3;
 const NAV_ABSOLUTE_MAX_STEPS = 400;
 const OPEN_POLL_MS = 150;
+const OPEN_SETTLE_ROUNDS = 2;
 const OPEN_TIMEOUT_MS = 15000;
 // How long a return-to-list poll waits for one `history.back()` to land before rewinding
 // another entry. A single `back()` assumes the member's open left exactly one history entry;
@@ -496,9 +497,7 @@ async function openFromList(
 
   // Taken only now: finding the link can take seconds, and a chat that changed meanwhile would
   // look like the target having replaced it.
-  const outgoing = new Map(
-    Array.from(document.querySelectorAll(selectors.turn), (turn) => [turn, turn.textContent] as const),
-  );
+  const outgoing = renderedTurns();
   anchor.click();
   if (await waitForOpenedConversation(target.id, outgoing, pollMs, timeoutMs)) return;
   throw new ExtractionError(list.timedOut);
@@ -536,28 +535,37 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
   );
 }
 
+function renderedTurns() {
+  return Array.from(document.querySelectorAll(selectors.turn), (node) => ({ node, text: node.textContent }));
+}
+
 /**
- * Wait for the clicked route to render its own turns.
- *
- * Claude can switch routes while the outgoing turns are still visible. Repeated
- * polls of those same nodes cannot establish that the new chat has loaded.
- * A remount can repeat the same text, and a reused node can change text without
- * changing its length. Wait while any outgoing turn remains unchanged.
+ * The route can move before the outgoing chat disappears. Never settle on the
+ * unchanged view. A remount can repeat the same text, and a reused node can
+ * change text without changing its length. If some turns remain (e.g. a shared
+ * prompt), give the changed view time to settle before starting extraction.
  */
 async function waitForOpenedConversation(
   id: string,
-  outgoing: ReadonlyMap<Element, string | null>,
+  outgoing: ReturnType<typeof renderedTurns>,
   pollMs: number,
   timeoutMs: number,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
+  const before = new Map(outgoing.map(({ node, text }) => [node, text]));
+  let previous = outgoing;
+  let stable = 0;
   while (Date.now() < deadline) {
     await delay(pollMs);
-    if (location.pathname !== `/chat/${id}`) continue;
-    const turns = Array.from(document.querySelectorAll(selectors.turn));
-    if (turns.length && turns.every((turn) => !outgoing.has(turn) || outgoing.get(turn) !== turn.textContent)) {
-      return true;
-    }
+    const turns = location.pathname === `/chat/${id}` ? renderedTurns() : [];
+    const changed = turns.filter(({ node, text }) => before.get(node) !== text);
+    if (changed.length && changed.length === turns.length) return true;
+    const same = turns.length === previous.length && turns.every(
+      ({ node, text }, i) => node === previous[i].node && text === previous[i].text,
+    );
+    stable = changed.length && same ? stable + 1 : 0;
+    if (stable >= OPEN_SETTLE_ROUNDS) return true;
+    previous = turns;
   }
   return false;
 }

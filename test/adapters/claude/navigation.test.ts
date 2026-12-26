@@ -249,6 +249,21 @@ describe('Claude navigation openers', () => {
     expect(await opened).toBe('updated');
   });
 
+  it('accepts a new answer beside the same reused prompt', async () => {
+    vi.useFakeTimers();
+    const { doc, state } = installLivePage(
+      `<body><aside>${LISTED_LINK}</aside><div data-testid="user-message">Continue</div>${OPEN_TURN}</body>`,
+      '/chat/current',
+    );
+    doc.querySelector('a')!.addEventListener('click', () => {
+      setPathname(state, '/chat/listed');
+      doc.querySelector('.standard-markdown')!.textContent = 'a different answer';
+    });
+    const opened = expect(claudeAdapter.openConversation!('https://claude.ai/chat/listed')).resolves.toBeUndefined();
+    await vi.runAllTimersAsync();
+    await opened;
+  });
+
   it('times out when the target route keeps the outgoing turns', async () => {
     vi.useFakeTimers();
     const { doc, state } = installLivePage(`<body><aside>${LISTED_LINK}</aside>${OPEN_TURN}</body>`, '/chat/current');
