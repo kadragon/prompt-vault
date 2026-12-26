@@ -384,15 +384,19 @@ async function clickAndWaitForConversation(
   timeoutMessage: string,
   { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS }: OpenConversationOptions,
 ): Promise<void> {
-  const beforeSignature = messageSignature();
+  const before = renderedMessageIds();
+  const outgoing = new Set(before);
   anchor.click();
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await delay(pollMs);
-    if (onTargetRoute() && hasRenderedMessages() && messageSignature() !== beforeSignature) {
-      return;
-    }
+    if (!onTargetRoute()) continue;
+    const current = renderedMessageIds();
+    if (current.length === before.length && current[0] === before[0]) continue;
+    // Virtualization can drop outgoing turns, changing both the count and the first
+    // ID. Wait for evidence of a new message before extracting under the target URL.
+    if (current.some((id) => id !== null && !outgoing.has(id))) return;
   }
   throw new ExtractionError(timeoutMessage);
 }
@@ -573,16 +577,8 @@ function hasRenderedMessages(): boolean {
   return activePage(document).querySelector(selectors.message) !== null;
 }
 
-/**
- * A cheap fingerprint of the rendered turn set (count + first turn id). Changes when
- * ChatGPT swaps conversations, so both openers can distinguish the newly loaded
- * chat from the outgoing one without diffing the whole DOM. Turn ids are globally
- * unique, so a different first id means a different conversation.
- */
-function messageSignature(): string {
-  const nodes = activePage(document).querySelectorAll(selectors.message);
-  const firstId = nodes[0] ? messageId(nodes[0]) ?? '' : '';
-  return `${nodes.length}:${firstId}`;
+function renderedMessageIds(): (string | null)[] {
+  return Array.from(activePage(document).querySelectorAll(selectors.message), messageId);
 }
 
 export async function extract(root: ParentNode = document, options: AutoScrollOptions = {}): Promise<Conversation> {
