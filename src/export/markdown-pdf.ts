@@ -151,13 +151,17 @@ function renderBlocks(lines: string[]): Content[] {
     // breaks inside it (the serializer's `<br>` → `\n`) stay inside the one node.
     let end = i + 1;
     while (end < lines.length && lines[end].trim() !== '' && !startsBlock(lines, end)) end++;
-    const source = lines.slice(i, end).join('\n').trim();
+    const source = lines.slice(i, end).join('\n').trimEnd();
     const text = renderInline(source, {});
     // Emptiness is judged on the RENDERED runs, not the source line: a paragraph
     // holding only an image with no alt text has non-empty Markdown and nothing to
     // show, and a blank block on the page is the silent output Golden Principle #4
     // rules out.
-    if (!isEmptyInline(text)) nodes.push({ text, margin: [0, 2, 0, 2] });
+    if (!isEmptyInline(text)) {
+      // pdfmake otherwise discards indentation even after an explicit line break.
+      const indent = /^[ \t\u00a0]/m.test(source) ? { preserveLeadingSpaces: true } : {};
+      nodes.push({ text, margin: [0, 2, 0, 2], ...indent });
+    }
     i = end;
   }
   return nodes;

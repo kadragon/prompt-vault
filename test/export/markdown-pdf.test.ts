@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Window } from 'happy-dom';
 import { htmlToMarkdown } from '../../src/core/html-to-markdown';
+import { escapeMarkdownBlock } from '../../src/core/markdown-escape';
 import { renderMarkdown } from '../../src/export/markdown-pdf';
 
 // The renderer's input is never hand-written Markdown in production — it is whatever
@@ -327,6 +328,14 @@ describe('inline formatting', () => {
 });
 
 describe('block formatting', () => {
+  it('keeps prompt indentation after a line break and after a blank line', () => {
+    const prompt = escapeMarkdownBlock('server:\n  port: 8080\n\n  host: localhost\n\nDone');
+    const [server, host, done] = render(prompt);
+    expect(server).toMatchObject({ text: 'server:\n  port: 8080', preserveLeadingSpaces: true });
+    expect(host).toMatchObject({ text: '  host: localhost', preserveLeadingSpaces: true });
+    expect(done).toEqual({ text: 'Done', margin: [0, 2, 0, 2] });
+  });
+
   it('renders each ATX heading level as its own style', () => {
     const markdown = md('<h1>One</h1><h3>Three</h3><h6>Six</h6>');
     expect(render(markdown)).toEqual([
