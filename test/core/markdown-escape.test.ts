@@ -38,7 +38,7 @@ describe('escapeMarkdownText', () => {
     expect(escapeMarkdownText('a <!-- --> b')).toBe('a \\<!-- --> b');
     expect(escapeMarkdownText('a < b <!DOCTYPE html>')).toBe('a < b \\<!DOCTYPE html>');
     expect(escapeMarkdownText('a <', false, ' ', '!')).toBe('a \\<');
-    expect(escapeMarkdownText('a < ! b <br>')).toBe('a < ! b <br>');
+    expect(escapeMarkdownText('a < ! b <br>')).toBe('a < ! b \\<br>');
   });
 
   describe('inline structure characters', () => {
@@ -153,6 +153,22 @@ describe('escapeMarkdownText', () => {
 // Plain page text an adapter read with `textContent`. `Message.content` is Markdown by
 // contract, so this text has to survive as the literal characters the reader saw.
 describe('escapeMarkdownBlock', () => {
+  it('keeps literal HTML tags from opening raw HTML in the exported conversation', () => {
+    expect(escapeMarkdownBlock('<pre>\n<TEXTAREA rows="2">\n<div>text</div>'))
+      .toBe('\\<pre>\n\\<TEXTAREA rows="2">\n\\<div>text\\</div>');
+    expect(escapeMarkdownBlock('1 < 2 > 0 <https://example.org> <a@example.org>'))
+      .toBe('1 < 2 > 0 <https://example.org> <a@example.org>');
+  });
+
+  it('escapes an underscore rule only on a line of its own', () => {
+    expect(escapeMarkdownBlock('___\n  _ _ _\n__\n___ here\ninline ___'))
+      .toBe('\\___\n  \\_ _ _\n__\n___ here\ninline ___');
+  });
+
+  it('distinguishes a self-closing tag from a slash in an email autolink', () => {
+    expect(escapeMarkdownBlock('<br/> <a/b@example.org>')).toBe('\\<br/> <a/b@example.org>');
+  });
+
   it('escapes emphasis a user typed literally', () => {
     expect(escapeMarkdownBlock('**literal**')).toBe('\\*\\*literal\\*\\*');
   });

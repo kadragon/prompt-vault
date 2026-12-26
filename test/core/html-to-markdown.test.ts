@@ -36,6 +36,11 @@ describe('htmlToMarkdown', () => {
     );
   });
 
+  it('escapes tags in prose while preserving generated code and rules', () => {
+    expect(md('<p>Use &lt;div&gt; <code>&lt;pre&gt;</code></p><hr>'))
+      .toBe('Use \\<div> `<pre>`\n\n---');
+  });
+
   it('renders headings by level', () => {
     expect(md('<h2>Title</h2>')).toBe('## Title');
   });
