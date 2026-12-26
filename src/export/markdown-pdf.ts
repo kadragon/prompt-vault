@@ -203,11 +203,16 @@ function indentWidth(line: string): number {
   return line.length - line.replace(/^[ \t]*/, '').length;
 }
 
-// End (exclusive) of the list block starting at `start`: sibling markers at the same
+function isOrderedItem(line: string): boolean {
+  return /^[ \t]*\d/.test(line);
+}
+
+// End (exclusive) of the list block starting at `start`: same-kind markers at the same
 // indent, anything indented deeper (nested lists, continuation blocks), and the blank
 // lines separating those from the next deeper line.
 function listBlockEnd(lines: string[], start: number): number {
   const base = indentWidth(lines[start]);
+  const ordered = isOrderedItem(lines[start]);
   let i = start + 1;
   while (i < lines.length) {
     const line = lines[i];
@@ -224,7 +229,7 @@ function listBlockEnd(lines: string[], start: number): number {
       i++;
       continue;
     }
-    if (indentWidth(line) === base && LIST_ITEM.test(line)) {
+    if (indentWidth(line) === base && LIST_ITEM.test(line) && isOrderedItem(line) === ordered) {
       i++;
       continue;
     }
@@ -260,14 +265,17 @@ function listNode(lines: string[]): Content | null {
     const content = renderBlocks(body);
     // An empty `<li>` keeps its marker: dropping the item would renumber every
     // ordered sibling after it and lose a bullet the page showed.
+    // pdfmake skips the parent marker and counter for a direct ul/ol child.
+    // Keep a stack around even a single sublist so it counts as one item.
+    const [firstBlock] = content;
+    const sublist = typeof firstBlock === 'object' && ('ul' in firstBlock || 'ol' in firstBlock);
     if (content.length === 0) items.push({ text: '' });
-    else items.push(content.length === 1 ? content[0] : { stack: content });
+    else items.push(content.length === 1 && !sublist ? firstBlock : { stack: content });
   }
   if (items.length === 0) return null;
 
   const first = lines[starts[0]].trim();
-  const ordered = /^\d/.test(first);
-  if (!ordered) return { ul: items, margin: [0, 2, 0, 2] };
+  if (!isOrderedItem(first)) return { ul: items, margin: [0, 2, 0, 2] };
   const start = Number.parseInt(first, 10);
   const node: Content = { ol: items, margin: [0, 2, 0, 2] };
   // pdfmake numbers from 1 by default; carry an explicit start only when the
