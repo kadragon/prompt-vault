@@ -553,6 +553,11 @@ describe('serializer/renderer fidelity', () => {
     expect(runs(markdown)).toEqual([{ text: 't', link: 'https://e.com/a)b', style: 'link' }]);
   });
 
+  it('preserves repeated and Unicode spaces in the PDF link target', () => {
+    const markdown = md('<p><a href="https://e.com/a  b\u3000c.pdf">t</a></p>');
+    expect(runs(markdown)).toEqual([{ text: 't', link: 'https://e.com/a%20%20b%E3%80%80c.pdf', style: 'link' }]);
+  });
+
   it('reads the percent-encodings the serializer puts inside an angle destination back verbatim', () => {
     // `linkDestination` percent-encodes `<`, `>` and `\` rather than backslash-escaping
     // them, on the stated invariant that neither reader unescapes a destination on the
