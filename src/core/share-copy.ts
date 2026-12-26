@@ -91,9 +91,11 @@ const DOMESTIC_PHONE = [
 
 // Prefer ending before a complete domestic number. Otherwise the international
 // pattern can consume its area code, leaving the rest unmasked on the next scan.
+// Require at least seven digits before the space. With at least nine domestic
+// digits, the pair cannot be a single international number of up to 15 digits.
 const PHONE = new RegExp(
   String.raw`(?<![\d+]|\d\.)(?:` +
-    String.raw`${INTERNATIONAL_PHONE}(?= (?:${DOMESTIC_PHONE})(?!\d))|` +
+    String.raw`${INTERNATIONAL_PHONE}(?<=(?:\d[-. ]?){6}\d)(?= (?:${DOMESTIC_PHONE})(?!\d))|` +
     String.raw`${INTERNATIONAL_PHONE}|${DOMESTIC_PHONE})(?!\d)`,
   'g',
 );
