@@ -300,6 +300,21 @@ describe('inline formatting', () => {
     expect(runs(markdown)).toEqual([{ text: 'a' }, { text: body, style: 'inlineCode' }, { text: 'b' }]);
   });
 
+  it.each(['[', ']', '](url)', '`]`'])('keeps the link target when its code label contains %j', (body) => {
+    const href = 'https://example.com/guide';
+    const markdown = md(`<p><a href="${href}"><code>${body}</code></a></p>`);
+    expect(runs(markdown)).toEqual([{ text: body, link: href, style: ['inlineCode', 'link'] }]);
+  });
+
+  it('keeps backticks in image and link URLs separate from subsequent code', () => {
+    const href = 'https://example.com/a(`b)';
+    const markdown = md(`<p><a href="${href}"><img src="icon\`.png">guide</a><code>x</code></p>`);
+    expect(runs(markdown)).toEqual([
+      { text: 'guide', link: href, style: 'link' },
+      { text: 'x', style: 'inlineCode' },
+    ]);
+  });
+
   it('carries both styles when inline code sits inside a link', () => {
     expect(runs('[`npm run test`](https://example.com)')).toEqual([
       {
