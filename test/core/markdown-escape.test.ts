@@ -130,6 +130,12 @@ describe('escapeMarkdownText', () => {
 
     it('does not escape a leading marker mid-line', () => {
       expect(escapeMarkdownText('- item', false)).toBe('- item');
+      expect(escapeMarkdownText('~~~', false)).toBe('~~~');
+    });
+
+    it('leaves short tilde runs and existing inline escapes alone', () => {
+      expect(escapeMarkdownText('~~', true)).toBe('~~');
+      expect(escapeMarkdownText('~~~js', true)).toBe('\\~\\~\\~js');
     });
 
     it('leaves a decimal alone', () => {
@@ -159,6 +165,12 @@ describe('escapeMarkdownBlock', () => {
 
   it('escapes a heading marker and an ordered-list marker per line', () => {
     expect(escapeMarkdownBlock('# note\n1. first')).toBe('\\# note\n1\\. first');
+  });
+
+  it('keeps a literal tilde fence from swallowing later messages', () => {
+    expect(escapeMarkdownBlock('separator\n~~~')).toBe('separator\n\\~~~');
+    expect(escapeMarkdownBlock('   ~~~~ js')).toBe('   \\~~~~ js');
+    expect(escapeMarkdownBlock('inline ~~~ separator')).toBe('inline ~~~ separator');
   });
 
   it('preserves blank lines so paragraph breaks survive', () => {
