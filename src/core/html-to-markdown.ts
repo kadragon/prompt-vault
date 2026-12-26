@@ -623,7 +623,10 @@ function inlineCode(text: string, inTable = false): string {
   const body = inTable ? escapeCellPipes(flat) : flat;
   const longestRun = longestBacktickRun(body);
   const fence = '`'.repeat(longestRun + 1);
-  const pad = longestRun > 0 ? ' ' : '';
+  // Supply the pair stripped by Markdown readers and PDF's stripCodePadding.
+  // Some readers keep all padding on whitespace-only spans, including tabs.
+  const spaced = body.startsWith(' ') && body.endsWith(' ') && body.trim().length > 0;
+  const pad = longestRun > 0 || spaced ? ' ' : '';
   return `${fence}${pad}${body}${pad}${fence}`;
 }
 

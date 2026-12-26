@@ -285,6 +285,21 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it.each([
+    [' = ', '`  =  `'],
+    ['  -  ', '`   -   `'],
+    [' \t ', '` \t `'],
+    [' \u00a0 ', '` \u00a0 `'],
+    ['   ', '`   `'],
+    [' x', '` x`'],
+    ['x ', '`x `'],
+    [' ` ', '``  `  ``'],
+  ])('preserves inline code edge spaces in %j', (body, span) => {
+    const markdown = md(`<p>a<code>${body}</code>b</p>`);
+    expect(markdown).toBe(`a${span}b`);
+    expect(runs(markdown)).toEqual([{ text: 'a' }, { text: body, style: 'inlineCode' }, { text: 'b' }]);
+  });
+
   it('carries both styles when inline code sits inside a link', () => {
     expect(runs('[`npm run test`](https://example.com)')).toEqual([
       {
