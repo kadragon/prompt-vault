@@ -622,8 +622,8 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
 
 /**
  * End of the inline atom starting at `i` — a code span, an image or a link — or -1
- * when no atom starts there. Used by the emphasis scan to step over regions whose
- * asterisks are content; the atoms themselves are parsed by `renderRuns`.
+ * when no atom starts there. The emphasis and link label scans step over regions
+ * whose delimiters are content; the atoms themselves are parsed by `renderRuns`.
  */
 function skipInlineAtom(text: string, i: number): number {
   if (text[i] === '`') {
@@ -664,11 +664,11 @@ interface Link {
 // containing `(`/`)` survives. Returns null when either half is unterminated, which
 // leaves the brackets as the literal text they were.
 function matchLink(text: string, at: number): Link | null {
-  const close = matchBracket(text, at, '[', ']');
+  const close = matchBracket(text, at, 'label');
   if (close === -1 || text[close + 1] !== '(') return null;
   const label = text.slice(at + 1, close);
   const angle = matchAngleDestination(text, close + 2);
-  const hrefEnd = angle ? angle.end : matchBracket(text, close + 1, '(', ')');
+  const hrefEnd = angle ? angle.end : matchBracket(text, close + 1, 'destination');
   if (hrefEnd === -1) return null;
   const href = angle ? angle.href : text.slice(close + 2, hrefEnd).trim();
   if (href.length === 0) return null;
@@ -704,25 +704,36 @@ interface Image {
 
 // `![alt](src)` anchored at `at` (the `!`).
 function matchImage(text: string, at: number): Image | null {
-  const close = matchBracket(text, at + 1, '[', ']');
+  const close = matchBracket(text, at + 1, 'alt');
   if (close === -1 || text[close + 1] !== '(') return null;
   // The serializer wraps a src holding unbalanced parens the same way it wraps an
   // href, so the destination has both spellings here too.
   const angle = matchAngleDestination(text, close + 2);
-  const srcEnd = angle ? angle.end : matchBracket(text, close + 1, '(', ')');
+  const srcEnd = angle ? angle.end : matchBracket(text, close + 1, 'destination');
   if (srcEnd === -1) return null;
   return { alt: text.slice(at + 2, close), end: srcEnd + 1 };
 }
 
 // Index of the delimiter closing the one at `open`, honouring nesting and skipping
 // backslash-escaped delimiters; -1 when it is never closed.
-function matchBracket(text: string, open: number, openCh: string, closeCh: string): number {
+function matchBracket(text: string, open: number, kind: 'label' | 'alt' | 'destination'): number {
+  const openCh = kind === 'destination' ? '(' : '[';
+  const closeCh = kind === 'destination' ? ')' : ']';
   let depth = 0;
   for (let i = open; i < text.length; i++) {
     const ch = text[i];
     if (ch === '\\') {
       i++;
       continue;
+    }
+    // Only a link label can contain inline code or an image. Skip the entire
+    // image too, so a backtick in its URL cannot open a code span.
+    if (kind === 'label' && (ch === '`' || ch === '!')) {
+      const end = skipInlineAtom(text, i);
+      if (end !== -1) {
+        i = end - 1;
+        continue;
+      }
     }
     if (ch === openCh) depth++;
     else if (ch === closeCh) {
