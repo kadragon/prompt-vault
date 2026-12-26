@@ -187,6 +187,14 @@ function escapeBlockLine(line: string): string {
 // Match the tag name boundary so angle autolinks (<https:...>, <a@...>) stay intact.
 const HTML_TAG_START = /^<\/?[a-z][a-z0-9-]*(?=\s|\/?>|$)/i;
 
+// GFM absorbs the added backslash into a bare URL (as %5C) and still reads
+// the tag. Keep the original spelling there. Scan only the adjoining token.
+function followsBareUrl(text: string, at: number): boolean {
+  let start = at;
+  while (start > 0 && !/[\s<>]/.test(text[start - 1])) start--;
+  return /\b(?:(?:https?|ftp):\/\/|www\.)/i.test(text.slice(start, at));
+}
+
 // A Markdown reader decodes these in prose. Escape the shape of a reference
 // rather than maintaining a second copy of the HTML named character table.
 const CHARACTER_REFERENCE = /^&(?:[a-z][a-z0-9]{1,31}|#[0-9]{1,7}|#x[0-9a-f]{1,6});/i;
@@ -197,13 +205,15 @@ const CHARACTER_REFERENCE = /^&(?:[a-z][a-z0-9]{1,31}|#[0-9]{1,7}|#x[0-9a-f]{1,6
 // Backslash is handled by the same branch, so it is always escaped as it is
 // read — no separate char is ever escaped ahead of its own backslash.
 function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
-  // GFM absorbs a backslash at the end of a bare URL into the link target.
-  // Also keep it out of references inside URI autolinks. Walk the matches
-  // forward once, even for long runs of adjacent character references.
-  const urls = /\b(?:(?:https?|ftp):\/\/|www\.)[^\s<>]*|(?<=<)[a-z][a-z0-9+.-]{1,31}:[^\s<>]*(?=>)/gi;
-  let url = urls.exec(text);
-  function followsUrl(at: number): boolean {
-    while (url && url.index + url[0].length < at) url = urls.exec(text);
+  // GFM links URLs even after underscores and digits. A backslash inside
+  // the query becomes %5C. Walk the URLs once for adjacent references.
+  const urls = /(?<![a-z])(?:(?:https?|ftp):\/\/|www\.)[^\s<>]*|(?<=<)[a-z][a-z0-9+.-]{1,31}:[^\s<>]*(?=>)/gi;
+  let url = text.includes('&') ? urls.exec(text) : null;
+  // A text node can start halfway through a URL. With only one preceding
+  // character available, keep the adjoining token as written until a gap.
+  const continuation = /\s/.test(prevChar) ? 0 : /^\S*/.exec(text)![0].length;
+  function inUrl(at: number): boolean {
+    while (url && url.index + url[0].length <= at) url = urls.exec(text);
     return url !== null && url.index < at;
   }
 
@@ -217,9 +227,9 @@ function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
       ch === '[' ||
       ch === ']' ||
       ch === '|' ||
-      (ch === '&' && CHARACTER_REFERENCE.test(text.slice(i)) && !followsUrl(i)) ||
+      (ch === '&' && i >= continuation && CHARACTER_REFERENCE.test(text.slice(i)) && !inUrl(i)) ||
       (ch === '<' && ((text[i + 1] ?? nextChar) === '!' ||
-        (HTML_TAG_START.test(text.slice(i)) && !followsUrl(i))))
+        (HTML_TAG_START.test(text.slice(i)) && !followsBareUrl(text, i))))
     ) {
       out += `\\${ch}`;
       i++;

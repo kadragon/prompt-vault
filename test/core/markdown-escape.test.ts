@@ -170,6 +170,12 @@ describe('escapeMarkdownBlock', () => {
     expect(escapeMarkdownBlock(`&lt; ${urls} &gt;`)).toBe(`\\&lt; ${urls} \\&gt;`);
   });
 
+  it('keeps query parameters intact after an underscore or digit before the scheme', () => {
+    const url = 'https://example.org/?a=1&amp;b=2';
+    expect(escapeMarkdownBlock(`_${url} note_`)).toBe(`\\_${url} note\\_`);
+    expect(escapeMarkdownBlock(`2${url}`)).toBe(`2${url}`);
+  });
+
   it('escapes an underscore rule only on a line of its own', () => {
     expect(escapeMarkdownBlock('___\n  _ _ _\n__\n___ here\ninline ___'))
       .toBe('\\___\n  \\_ _ _\n__\n___ here\ninline ___');

@@ -41,6 +41,11 @@ describe('htmlToMarkdown', () => {
       .toBe('Use \\&nbsp; `&lt;` [\\&#65;](https://example.org/&lt;)');
   });
 
+  it('keeps a query joined to a URL from the preceding inline node', () => {
+    expect(md('<p><span>https://example.org/</span>?a=1&amp;amp;b=2 then &amp;lt;</p>'))
+      .toBe('https://example.org/?a=1&amp;b=2 then \\&lt;');
+  });
+
   it('escapes tags in prose while preserving generated code and rules', () => {
     expect(md('<p>Use &lt;div&gt; <code>&lt;pre&gt;</code></p><hr>'))
       .toBe('Use \\<div> `<pre>`\n\n---');
