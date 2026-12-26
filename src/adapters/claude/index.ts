@@ -105,14 +105,11 @@ const ROW_MOUNT_TIMEOUT_MS = ROW_MOUNT_MAX_ROUNDS * SCROLL_STEP_DELAY_MS;
 // there is no verified server-paging contract to wait for. The loader therefore walks the
 // nearest measured scroll ancestor in viewport-sized steps and stops only after the position
 // clamps and the accumulated id set stays unchanged for a few rounds.
-// Consecutive polls an opened conversation's fingerprint must stay unchanged before the route
-// counts as settled. Only reached when the fingerprint never differed from the outgoing one —
-// i.e. two similarly shaped conversations collided — so it costs nothing in the common case.
-const OPEN_SETTLE_ROUNDS = 2;
 const NAV_SCROLL_STEP_FRACTION = 0.9;
 const NAV_STABLE_ROUNDS = 3;
 const NAV_ABSOLUTE_MAX_STEPS = 400;
 const OPEN_POLL_MS = 150;
+const OPEN_SETTLE_ROUNDS = 2;
 const OPEN_TIMEOUT_MS = 15000;
 // How long a return-to-list poll waits for one `history.back()` to land before rewinding
 // another entry. A single `back()` assumes the member's open left exactly one history entry;
@@ -478,7 +475,7 @@ interface ConversationList {
 
 /**
  * Open a listed conversation in place and wait for both the target route and a
- * changed rendered turn signature. Clicking the verified anchor keeps the shared bulk panel
+ * replacement of the outgoing turns. Clicking the verified anchor keeps the shared bulk panel
  * alive across Claude's SPA navigation; assigning `location` would reload it away.
  */
 async function openFromList(
@@ -500,9 +497,9 @@ async function openFromList(
 
   // Taken only now: finding the link can take seconds, and a chat that changed meanwhile would
   // look like the target having replaced it.
-  const beforeSignature = messageSignature();
+  const outgoing = renderedTurns();
   anchor.click();
-  if (await waitForOpenedConversation(target.id, beforeSignature, pollMs, timeoutMs)) return;
+  if (await waitForOpenedConversation(target.id, outgoing, pollMs, timeoutMs)) return;
   throw new ExtractionError(list.timedOut);
 }
 
@@ -538,38 +535,42 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
   );
 }
 
+function renderedTurns() {
+  return Array.from(document.querySelectorAll(selectors.turn), (node) => ({ node, text: node.textContent }));
+}
+
 /**
- * Wait for the clicked route to render its own turns.
- *
- * A changed `messageSignature()` is the primary proof that the outgoing conversation was
- * replaced, but the signature carries no per-conversation identity — only the row indices,
- * the turn count and two text LENGTHS — so two similarly shaped chats produce the same
- * string and the change can never be observed. Settling on a signature that stayed IDENTICAL
- * across consecutive polls covers that collision: the route already matches and the rendered
- * list has stopped moving, which is as much as this fingerprint can attest. Without it a
- * correctly loaded conversation is reported as a timeout and skipped from the batch.
+ * The route can move before the outgoing chat disappears. Never settle on the
+ * unchanged view. A remount can repeat the same text, and a reused node can
+ * change text without changing its length. Allow a shared prompt only after
+ * the answers have been replaced and the changed view has settled. A reused
+ * answer still showing all of its old text can be an outgoing stream.
  */
 async function waitForOpenedConversation(
   id: string,
-  beforeSignature: string,
+  outgoing: ReturnType<typeof renderedTurns>,
   pollMs: number,
   timeoutMs: number,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  let previous: string | null = null;
+  const before = new Map(outgoing.map(({ node, text }) => [node, text]));
+  let previous = outgoing;
   let stable = 0;
   while (Date.now() < deadline) {
     await delay(pollMs);
-    if (location.pathname !== `/chat/${id}` || !hasRenderedMessages()) {
-      previous = null;
-      stable = 0;
-      continue;
-    }
-    const signature = messageSignature();
-    if (signature !== beforeSignature) return true;
-    stable = signature === previous ? stable + 1 : 0;
-    previous = signature;
+    const turns = location.pathname === `/chat/${id}` ? renderedTurns() : [];
+    const changed = turns.filter(({ node, text }) => before.get(node) !== text);
+    if (changed.length && changed.length === turns.length) return true;
+    const answersReplaced = turns.every(({ node, text }) => {
+      const old = before.get(node);
+      return roleOf(node) === 'user' || old === undefined || (text !== old && !(old && text?.startsWith(old)));
+    });
+    const same = turns.length === previous.length && turns.every(
+      ({ node, text }, i) => node === previous[i].node && text === previous[i].text,
+    );
+    stable = changed.length && answersReplaced && same ? stable + 1 : 0;
     if (stable >= OPEN_SETTLE_ROUNDS) return true;
+    previous = turns;
   }
   return false;
 }
@@ -918,17 +919,6 @@ function currentPageUrl(): string {
 
 function hasRenderedMessages(): boolean {
   return document.querySelector(selectors.turn) !== null;
-}
-
-/** A compact internal fingerprint used only to distinguish outgoing and incoming SPA content. */
-function messageSignature(): string {
-  const rows = Array.from(document.querySelectorAll(selectors.turnRow))
-    .map((row) => row.getAttribute(selectors.turnIndexAttr) ?? '')
-    .join(',');
-  const turns = Array.from(document.querySelectorAll(selectors.turn));
-  const first = turns[0]?.textContent?.trim() ?? '';
-  const last = turns.at(-1)?.textContent?.trim() ?? '';
-  return `${rows}:${turns.length}:${first.length}:${last.length}`;
 }
 
 /**
