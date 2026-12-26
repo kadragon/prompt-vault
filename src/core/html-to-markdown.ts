@@ -15,7 +15,7 @@ import { delimiterRuns, EMPHASIS_GUARD, escapeMarkdownText, needsEmphasisGuard }
 
 /** Serialize a prose *container* — its block children become the Markdown blocks. */
 export function htmlToMarkdown(root: Element): string {
-  return normalize(serializeBlocks(root, 0));
+  return serializeBlocks(root, false).trim();
 }
 
 /**
@@ -25,16 +25,18 @@ export function htmlToMarkdown(root: Element): string {
  * separate blocks, silently dropping the list markers.
  */
 export function blockToMarkdown(el: Element): string {
-  return normalize(serializeBlockElement(el, 0));
+  return serializeBlockElement(el, false).trim();
 }
 
-/** Collapse 3+ blank lines and trim outer whitespace, for stable output. */
-function normalize(md: string): string {
-  return md.replace(/\n{3,}/g, '\n\n').trim();
+// Collapse runs of <br> in prose before joining blocks. Doing this on the finished
+// Markdown also changes literal code. Quoted lines each get a '>' prefix, so their
+// breaks were never adjacent in the output and must stay intact.
+function normalizeProse(text: string, quoted: boolean): string {
+  return quoted ? text.trim() : text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** Serialize the block-level children of a container, separated by blank lines. */
-function serializeBlocks(container: Element, listDepth: number): string {
+function serializeBlocks(container: Element, quoted: boolean): string {
   const parts: string[] = [];
   for (const node of Array.from(container.childNodes)) {
     if (node.nodeType === NODE_TEXT) {
@@ -44,12 +46,12 @@ function serializeBlocks(container: Element, listDepth: number): string {
     }
     if (node.nodeType !== NODE_ELEMENT) continue;
     const el = node as Element;
-    parts.push(serializeBlockElement(el, listDepth));
+    parts.push(serializeBlockElement(el, quoted));
   }
   return parts.filter((p) => p.length > 0).join('\n\n');
 }
 
-function serializeBlockElement(el: Element, listDepth: number): string {
+function serializeBlockElement(el: Element, quoted: boolean): string {
   const tag = el.tagName.toLowerCase();
   switch (tag) {
     case 'h1':
@@ -65,16 +67,16 @@ function serializeBlockElement(el: Element, listDepth: number): string {
       // spanning it in half, leaving `**` visible.
       return '#'.repeat(Number(tag[1])) + ' ' + serializeInline(el).replace(/\n+/g, ' ').trim();
     case 'p':
-      return serializeInline(el).trim();
+      return normalizeProse(serializeInline(el), quoted);
     case 'pre':
       return serializeCodeBlock(el);
     case 'ul':
     case 'ol':
-      return serializeList(el, tag === 'ol', '  '.repeat(listDepth));
+      return serializeList(el, tag === 'ol', '', quoted);
     case 'table':
       return serializeTable(el);
     case 'blockquote':
-      return serializeBlocks(el, listDepth)
+      return serializeBlocks(el, true)
         .split('\n')
         .map((line) => (line ? `> ${line}` : '>'))
         .join('\n');
@@ -83,19 +85,19 @@ function serializeBlockElement(el: Element, listDepth: number): string {
     default:
       // Unknown wrapper (div/span/section around content): recurse so nested
       // block structure is preserved instead of dropped.
-      if (hasBlockChild(el)) return serializeBlocks(el, listDepth);
-      return serializeInline(el).trim();
+      if (hasBlockChild(el)) return serializeBlocks(el, quoted);
+      return normalizeProse(serializeInline(el), quoted);
   }
 }
 
 // `indent` is the whitespace prefix for this level's markers (`''` at top level).
 // A nested list is indented to the parent marker's full width, not a fixed two
 // spaces, so a wide ordered marker (`10. `) keeps its children beneath the text.
-function serializeList(list: Element, ordered: boolean, indent: string): string {
+function serializeList(list: Element, ordered: boolean, indent: string, quoted: boolean): string {
   const items = Array.from(list.children).filter((c) => c.tagName.toLowerCase() === 'li');
   const start = ordered ? listStart(list) : 1;
   const lines = items.map((li, i) =>
-    serializeListItem(li, ordered ? `${start + i}. ` : '- ', indent),
+    serializeListItem(li, ordered ? `${start + i}. ` : '- ', indent, quoted),
   );
   return lines.join('\n');
 }
@@ -163,14 +165,14 @@ function flattenListItemNodes(node: Node): Node[] {
  * A nested list is the exception: it is indented to the marker width (`cont`) and
  * emitted tight (matching the historical `- parent\n  - child` output).
  */
-function serializeListItem(li: Element, marker: string, indent: string): string {
+function serializeListItem(li: Element, marker: string, indent: string, quoted: boolean): string {
   const cont = indent + ' '.repeat(marker.length);
 
   const blocks: { lines: string[]; list: boolean }[] = [];
   let inlineRun: Node[] = [];
   const flushInline = () => {
     if (!inlineRun.length) return;
-    const text = serializeInlineNodes(inlineRun).trim();
+    const text = normalizeProse(serializeInlineNodes(inlineRun), quoted);
     if (text) blocks.push({ lines: text.split('\n'), list: false });
     inlineRun = [];
   };
@@ -185,10 +187,10 @@ function serializeListItem(li: Element, marker: string, indent: string): string 
       if (tag === 'ul' || tag === 'ol') {
         // Nested list aligns under the parent marker text (cont), so it already
         // carries its indent — emitted tight and not re-prefixed below.
-        const text = serializeList(el, tag === 'ol', cont);
+        const text = serializeList(el, tag === 'ol', cont, quoted);
         if (text) blocks.push({ lines: text.split('\n'), list: true });
       } else {
-        const text = serializeBlockElement(el, 0);
+        const text = serializeBlockElement(el, quoted);
         if (text.trim()) blocks.push({ lines: text.split('\n'), list: false });
       }
     } else {

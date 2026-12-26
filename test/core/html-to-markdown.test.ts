@@ -52,6 +52,18 @@ describe('htmlToMarkdown', () => {
     expect(md('<ul><li>parent<ul><li>child</li></ul></li></ul>')).toBe('- parent\n  - child');
   });
 
+  it('preserves blank lines in code strings while collapsing repeated prose breaks', () => {
+    const code = 'print(len("""a\n\n\nb"""))';
+    const html = '<p>before<br><br><br>after</p><pre><code class="language-python">' + code + '</code></pre>';
+    expect(md(html)).toBe('before\n\nafter\n\n```python\n' + code + '\n```');
+  });
+
+  it('keeps every quoted break and collapses unquoted breaks in list items', () => {
+    const list = '<ul><li>one<br><br><br>two</li></ul>';
+    expect(md(list)).toBe('- one\n\n  two');
+    expect(md('<blockquote>' + list + '</blockquote>')).toBe('> - one\n>\n>\n>   two');
+  });
+
   it('renders a fenced code block with language from the header label', () => {
     const html =
       '<pre><div class="header"><svg></svg>Python<button>복사</button></div>' +
@@ -352,6 +364,12 @@ describe('blockToMarkdown', () => {
 
   it('keeps the markers of a list passed in directly', () => {
     expect(block('<ul><li>alpha</li><li>beta</li></ul>')).toBe('- alpha\n- beta');
+  });
+
+  it('preserves blank lines in code nested in a directly serialized list', () => {
+    expect(block('<ul><li>run<pre><code>a\n\n\n\nb</code></pre></li></ul>')).toBe(
+      '- run\n\n  ```\n  a\n\n\n\n  b\n  ```',
+    );
   });
 
   it('numbers an ordered list passed in directly', () => {
