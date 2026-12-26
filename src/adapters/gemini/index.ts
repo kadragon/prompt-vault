@@ -4,6 +4,7 @@ import { ExtractionError } from '../../core/errors';
 import {
   BULK_HISTORY_NOTEBOOKS_NOTICE,
   DOWNLOAD_NOTEBOOK_BULK_ARIA_LABEL,
+  ERR_CONVERSATION_CHANGED,
   ERR_GEMINI_MESSAGE_LIST_MISSING,
   ERR_GEMINI_MESSAGE_LIST_UNSCROLLABLE,
   ERR_GEMINI_NO_MESSAGES,
@@ -904,15 +905,26 @@ export interface WalkOptions {
   maxSteps?: number;
 }
 
+// A trailing slash, query or fragment can change without leaving the conversation.
+function pagePath(doc: Document): string | undefined {
+  return doc.defaultView?.location?.pathname.replace(/\/$/, '');
+}
+
 export async function extract(root: ParentNode = document, options: WalkOptions = {}): Promise<Conversation> {
   // On the live page Gemini withholds older exchanges until the list is scrolled up, so a
   // single `querySelectorAll` sees only the newest 10 (verified live 2026-07-25 — a
   // 16-exchange conversation rendered 10 on load). Walk first, then read. Fixture roots are
   // fully materialized and have no scroll port, so they use the one-shot read.
-  const messages =
-    root === (globalThis as { document?: Document }).document
-      ? await collectPagedExchanges(root as Document, options)
-      : readSnapshot(root);
+  let messages: Message[];
+  const doc = globalThis.document;
+  if (root === doc) {
+    const path = pagePath(doc);
+    messages = await collectPagedExchanges(doc, options);
+    // Even the unwalkable one-shot path yields before we read the title and URL.
+    if (pagePath(doc) !== path) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
+  } else {
+    messages = readSnapshot(root);
+  }
 
   if (messages.length === 0) {
     throw new ExtractionError(ERR_GEMINI_NO_MESSAGES);
@@ -970,15 +982,17 @@ export async function collectPagedExchanges(doc: Document, options: WalkOptions 
   // writing X back would drop the user thousands of pixels earlier in the conversation. Distance
   // from the bottom is invariant under prepending, which is the only growth this walk causes —
   // and content arriving at the bottom mid-export raises `aria-busy`, which fails the export.
+  const path = pagePath(doc);
   const restoreFromBottom = container.scrollHeight - container.scrollTop;
   try {
-    const seen = await walkToTop(doc, container, stepDelayMs, options.maxSteps, stepPx);
+    const seen = await walkToTop(doc, container, stepDelayMs, options.maxSteps, stepPx, path);
+    if (pagePath(doc) !== path) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
     if (!seen.reachedTop) {
       throw new ExtractionError(ERR_SCROLL_TO_START_TIMED_OUT);
     }
     return readSnapshot(doc, seen.maxRendered);
   } finally {
-    container.scrollTop = Math.max(0, container.scrollHeight - restoreFromBottom);
+    if (pagePath(doc) === path) container.scrollTop = Math.max(0, container.scrollHeight - restoreFromBottom);
   }
 }
 
@@ -1051,6 +1065,7 @@ async function walkToTop(
   stepDelayMs: number,
   maxSteps: number | undefined,
   stepPx: number,
+  path: string | undefined,
 ): Promise<WalkResult> {
   let maxRendered = 0;
   let maxHeight = 0;
@@ -1062,6 +1077,7 @@ async function walkToTop(
   let lastTop = -1;
 
   for (let round = 0; ; round++) {
+    if (pagePath(doc) !== path) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
     const count = doc.querySelectorAll(selectors.exchange).length;
     const height = container.scrollHeight;
     const top = container.scrollTop;
