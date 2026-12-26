@@ -591,10 +591,16 @@ export async function extract(root: ParentNode = document, options: AutoScrollOp
   // emptied), so a single `querySelectorAll` can never see the whole conversation.
   // Collect turns by scrolling through the list and accumulating each one as it enters
   // the window. Fixture roots are fully materialized, so they use the one-shot read.
-  const messages =
-    root === (globalThis as { document?: Document }).document
-      ? await collectVirtualizedTurns(root as Document, options)
-      : await readSnapshot(root, options);
+  let messages: Message[];
+  const doc = globalThis.document;
+  if (root === doc) {
+    const path = doc.defaultView?.location?.pathname;
+    messages = await collectVirtualizedTurns(doc, options);
+    // Even the snapshot fallback can yield while reading code, before we attach the title and URL.
+    if (doc.defaultView?.location?.pathname !== path) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
+  } else {
+    messages = await readSnapshot(root, options);
+  }
 
   if (messages.length === 0) {
     throw new ExtractionError(ERR_CHATGPT_NO_MESSAGES);

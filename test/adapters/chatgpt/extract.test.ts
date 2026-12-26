@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { chatgptAdapter } from '../../../src/adapters/chatgpt';
 import { ExtractionError } from '../../../src/core/errors';
+import { ERR_CONVERSATION_CHANGED } from '../../../src/strings';
 import type { Conversation } from '../../../src/core/conversation';
 import { IMAGE_TILE, assistantUnit, fileTile, page, turn, userMarkdownBubble, userUnit } from './markup';
 
@@ -24,6 +25,35 @@ function extractHtml(html: string): Promise<Conversation> {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+describe('chatgptAdapter.extract — live snapshot without a scroll container', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function livePage() {
+    const window = new Window({ url: 'https://chatgpt.com/c/old' });
+    window.document.write(page('Old chat', turn('t1', userUnit('u1', 'Old question'))));
+    vi.stubGlobal('document', window.document);
+    return window;
+  }
+
+  it('rejects old messages before attaching the new chat title and URL', async () => {
+    const window = livePage();
+    const pending = chatgptAdapter.extract();
+    window.history.pushState(null, '', '/c/new');
+    window.document.title = 'New chat';
+    await expect(pending).rejects.toThrow(ERR_CONVERSATION_CHANGED);
+  });
+
+  it('keeps the snapshot when only the query and fragment change', async () => {
+    const window = livePage();
+    const pending = chatgptAdapter.extract();
+    window.history.pushState(null, '', '/c/old?model=auto#turn');
+    await expect(pending).resolves.toMatchObject({
+      url: 'https://chatgpt.com/c/old?model=auto#turn',
+      messages: [{ content: 'Old question' }],
+    });
+  });
+});
 
 describe('chatgptAdapter.extract — captured app-shell fixtures (2026-09-29)', () => {
   it('extracts both roles in order with provider message ids from a normal conversation', async () => {
