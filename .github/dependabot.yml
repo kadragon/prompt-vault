@@ -24,6 +24,10 @@ updates:
       dev-dependencies:
         patterns:
           - '*'
+      security-updates:
+        applies-to: security-updates
+        patterns:
+          - "*"
     commit-message:
       prefix: '[HARNESS]'
 
@@ -36,5 +40,9 @@ updates:
       actions:
         patterns:
           - '*'
+      security-updates:
+        applies-to: security-updates
+        patterns:
+          - "*"
     commit-message:
       prefix: '[HARNESS]'
