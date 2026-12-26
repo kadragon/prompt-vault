@@ -73,6 +73,19 @@ describe('findShareCandidates', () => {
   });
 
   it.each([
+    ['+82 10-1234-5678', '010-1234-5678'],
+    ['+442071838750', '415 555 0123'],
+    ['+1 415 555 2671', '138-0013-8000'],
+  ])('masks %s and the following %s independently', (international, domestic) => {
+    const review = prepareShareReview(single(`${international} ${domestic}`), NEUTRAL);
+    expect(review.groups.map((group) => group.text)).toEqual([international, domestic]);
+    const [first, second] = review.groups;
+    expect(review.preview(new Set(), []).copy.messages[0].content).toBe('[PHONE] [PHONE]');
+    expect(review.preview(new Set([first]), []).copy.messages[0].content).toBe(`${international} [PHONE]`);
+    expect(review.preview(new Set([second]), []).copy.messages[0].content).toBe(`[PHONE] ${domestic}`);
+  });
+
+  it.each([
     ['a bare mobile digit run', '01012345678'],
     ['an ISO date', '2026-10-27'],
     ['a dotted date', '2026.10.27'],
