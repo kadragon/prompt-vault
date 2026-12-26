@@ -160,6 +160,22 @@ describe('escapeMarkdownBlock', () => {
       .toBe('1 < 2 > 0 <https://example.org> <a@example.org>');
   });
 
+  it('keeps literal character references visible without escaping ordinary ampersands', () => {
+    expect(escapeMarkdownBlock('R&D && &lt;&nbsp; &#65; &#x41; &#X1F600; &amp'))
+      .toBe('R&D && \\&lt;\\&nbsp; \\&#65; \\&#x41; \\&#X1F600; &amp');
+  });
+
+  it('keeps character reference escapes out of autolinks', () => {
+    const urls = 'https://example.org/?a=1&amp;b=2 www.example.org/&#65; <mailto:a@b.org?subject=&lt;>';
+    expect(escapeMarkdownBlock(`&lt; ${urls} &gt;`)).toBe(`\\&lt; ${urls} \\&gt;`);
+  });
+
+  it('keeps query parameters intact after an underscore or digit before the scheme', () => {
+    const url = 'https://example.org/?a=1&amp;b=2';
+    expect(escapeMarkdownBlock(`_${url} note_`)).toBe(`\\_${url} note\\_`);
+    expect(escapeMarkdownBlock(`2${url}`)).toBe(`2${url}`);
+  });
+
   it('escapes an underscore rule only on a line of its own', () => {
     expect(escapeMarkdownBlock('___\n  _ _ _\n__\n___ here\ninline ___'))
       .toBe('\\___\n  \\_ _ _\n__\n___ here\ninline ___');
