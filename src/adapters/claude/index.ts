@@ -542,8 +542,9 @@ function renderedTurns() {
 /**
  * The route can move before the outgoing chat disappears. Never settle on the
  * unchanged view. A remount can repeat the same text, and a reused node can
- * change text without changing its length. If some turns remain (e.g. a shared
- * prompt), give the changed view time to settle before starting extraction.
+ * change text without changing its length. Allow a shared prompt only after
+ * the answers have been replaced and the changed view has settled. A reused
+ * answer still showing all of its old text can be an outgoing stream.
  */
 async function waitForOpenedConversation(
   id: string,
@@ -560,10 +561,14 @@ async function waitForOpenedConversation(
     const turns = location.pathname === `/chat/${id}` ? renderedTurns() : [];
     const changed = turns.filter(({ node, text }) => before.get(node) !== text);
     if (changed.length && changed.length === turns.length) return true;
+    const answersReplaced = turns.every(({ node, text }) => {
+      const old = before.get(node);
+      return roleOf(node) === 'user' || old === undefined || (text !== old && !(old && text?.startsWith(old)));
+    });
     const same = turns.length === previous.length && turns.every(
       ({ node, text }, i) => node === previous[i].node && text === previous[i].text,
     );
-    stable = changed.length && same ? stable + 1 : 0;
+    stable = changed.length && answersReplaced && same ? stable + 1 : 0;
     if (stable >= OPEN_SETTLE_ROUNDS) return true;
     previous = turns;
   }

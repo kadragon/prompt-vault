@@ -264,6 +264,23 @@ describe('Claude navigation openers', () => {
     await opened;
   });
 
+  it('waits for the outgoing answer when the prompt changes first', async () => {
+    vi.useFakeTimers();
+    const { doc, state } = installLivePage(
+      `<body><aside>${LISTED_LINK}</aside><div data-testid="user-message">Old</div>${OPEN_TURN}</body>`,
+      '/chat/current',
+    );
+    const answer = doc.querySelector('.standard-markdown')!;
+    doc.querySelector('a')!.addEventListener('click', () => {
+      setPathname(state, '/chat/listed');
+      doc.querySelector('[data-testid="user-message"]')!.textContent = 'New';
+      setTimeout(() => { answer.textContent = 'new answer'; }, 1200);
+    });
+    const opened = claudeAdapter.openConversation!('https://claude.ai/chat/listed').then(() => answer.textContent);
+    await vi.runAllTimersAsync();
+    expect(await opened).toBe('new answer');
+  });
+
   it('times out when the target route keeps the outgoing turns', async () => {
     vi.useFakeTimers();
     const { doc, state } = installLivePage(`<body><aside>${LISTED_LINK}</aside>${OPEN_TURN}</body>`, '/chat/current');
