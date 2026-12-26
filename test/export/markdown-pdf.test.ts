@@ -466,6 +466,14 @@ describe('the reported ChatGPT export', () => {
 // The renderer half of the PR #77/#78 fidelity fixes. Driven through the real
 // serializer wherever it can emit the shape, per the note at the top of this file.
 describe('serializer/renderer fidelity', () => {
+  it('keeps line-leading wide inline code separate from a following block', () => {
+    const markdown = md('<p><code>``</code> marks a double backtick.</p><pre><code class="language-js">alert(1)</code></pre>');
+    expect(render(markdown)).toMatchObject([
+      { text: [{ text: '``', style: 'inlineCode' }, { text: ' marks a double backtick.' }] },
+      { text: 'alert(1)', style: 'code' },
+    ]);
+  });
+
   it('pairs an inline code span whose source held a newline', () => {
     const markdown = md('<p>x <code>a\nb</code> y</p>');
     expect(markdown).toBe('x `a b` y');

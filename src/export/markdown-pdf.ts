@@ -59,7 +59,9 @@ const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
 // risk: a leading `*` IS escaped. It is dropped only because nothing emits it.)
 const HR = /^ {0,3}-{3,}[ \t]*$/;
 const QUOTE = /^ {0,3}>[ \t]?/;
-const FENCE_OPEN = /^[ \t]*(`{3,})/;
+// A language hint cannot contain backticks. A later run on the same line
+// can close a wide inline span, even when it starts the paragraph.
+const FENCE_OPEN = /^[ \t]*(`{3,})[^`]*$/;
 // A list item marker. The trailing whitespace is OPTIONAL because the serializer
 // emits a marker on its own line twice (html-to-markdown `serializeListItem`): for an
 // empty `<li>`, and for an `<li>` whose first content is a nested list. Requiring the
