@@ -1,5 +1,5 @@
 import type { Conversation, Message } from '../../core/conversation';
-import { ownerDocument } from '../../core/dom';
+import { ownerDocument, sameConversationPath } from '../../core/dom';
 import { ExtractionError } from '../../core/errors';
 import {
   BULK_HISTORY_NOTEBOOKS_NOTICE,
@@ -529,7 +529,8 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
     throw new ExtractionError(ERR_GEMINI_OPEN_URL_MALFORMED);
   }
 
-  if (location.pathname === `/app/${target.id}` && hasRenderedMessages()) return;
+  const isTargetRoute = (pathname: string) => sameConversationPath(pathname, `/app/${target.id}`);
+  if (isTargetRoute(location.pathname) && hasRenderedMessages()) return;
 
   // Reveal before reporting a miss. `findSidebarAnchor` only ever sees anchors already rendered,
   // and the sidebar pages at 20 (2026-08-10) — so on any account past the first page the target
@@ -542,9 +543,7 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
 
   const beforeSignature = messageSignature();
   anchor.click();
-  if (await waitForOpenedConversation((pathname) => pathname === `/app/${target.id}`, beforeSignature, pollMs, timeoutMs)) {
-    return;
-  }
+  if (await waitForOpenedConversation(isTargetRoute, beforeSignature, pollMs, timeoutMs)) return;
   throw new ExtractionError(ERR_GEMINI_OPEN_TIMED_OUT);
 }
 

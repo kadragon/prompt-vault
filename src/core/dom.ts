@@ -14,3 +14,8 @@ export function ownerDocument(root: ParentNode): Document | null {
   if ((root as Node).nodeType === DOCUMENT_NODE) return root as Document;
   return (root as Element).ownerDocument ?? null;
 }
+
+/** Conversation routes allow one optional trailing slash, but every segment must match. */
+export function sameConversationPath(path: string, target: string): boolean {
+  return path.replace(/\/$/, '') === target.replace(/\/$/, '');
+}

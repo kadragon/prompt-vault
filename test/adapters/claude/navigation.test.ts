@@ -235,12 +235,12 @@ describe('Claude navigation openers', () => {
     expect(doc.querySelector('.standard-markdown')?.textContent).toBe('project target');
   });
 
-  it('waits for a delayed equal-length text swap on a reused node after the route moves', async () => {
+  it.each(['/chat/listed', '/chat/listed/'])('waits for a delayed equal-length text swap on a reused node at %s', async (path) => {
     vi.useFakeTimers();
     const { doc, state } = installLivePage(`<body><aside>${LISTED_LINK}</aside>${OPEN_TURN}</body>`, '/chat/current');
     const turn = doc.querySelector('.standard-markdown')!;
     doc.querySelector('a')!.addEventListener('click', () => {
-      setPathname(state, '/chat/listed');
+      setPathname(state, path);
       setTimeout(() => { turn.textContent = 'updated'; }, 900);
     });
 
@@ -543,8 +543,8 @@ describe.each([
     await expect(open('https://claude.ai/chat/listed', OPTIONS)).rejects.toThrow(timedOut);
   });
 
-  it('leaves a chat that is already open alone', async () => {
-    const { doc } = installLivePage(`<body>${html}${OPEN_TURN}</body>`, '/chat/listed');
+  it.each(['/chat/listed', '/chat/listed/'])('leaves an already open chat at %s alone', async (path) => {
+    const { doc } = installLivePage(`<body>${html}${OPEN_TURN}</body>`, path);
     let clicks = 0;
     doc.querySelector('a')!.addEventListener('click', () => clicks++);
     await open('https://claude.ai/chat/listed', OPTIONS);

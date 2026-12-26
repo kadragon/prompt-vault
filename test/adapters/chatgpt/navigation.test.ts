@@ -193,7 +193,13 @@ describe('chatgptAdapter.openConversation (app-shell sidebar)', () => {
     '<div role="listitem" data-sidebar-chatgpt-conversation-key="chatgpt:conversation:conv-b">' +
     '<a href="/c/conv-b" data-interactive-row-link="" aria-label="B">B</a></div></div></div></nav>';
 
+  it('accepts a rendered conversation with a trailing slash without a sidebar link', async () => {
+    installLivePage('/c/conv-a/', `<main>${unit('conv-a')}</main>`);
+    await chatgptAdapter.openConversation!('https://chatgpt.com/c/conv-a');
+  });
+
   it.each([
+    ['/c/conv-b//', 'conv-b', 'the path has an extra segment'],
     ['/c/conv-b', 'conv-a', 'the outgoing turns remain on the new route'],
     [`${PROJECT}/c/conv-b`, 'conv-b', 'only the id matches the requested path'],
   ])('times out at %s with %s when %s', async (path, id) => {
@@ -220,10 +226,14 @@ describe('chatgptAdapter.openConversation (app-shell sidebar)', () => {
     await chatgptAdapter.openConversation!('https://chatgpt.com/c/conv-b', { pollMs: 0, timeoutMs: 100 });
   });
 
-  it('clicks the Recents row for the target and waits for its messages to swap in', async () => {
+  it.each([
+    ['/c/conv-b', '/c/conv-b'],
+    ['/c/conv-b', '/c/conv-b/'],
+    ['/c/conv-b/', '/c/conv-b'],
+  ])('clicks the Recents row for %s and waits for its messages on %s', async (target, path) => {
     const page = installLivePage('/c/conv-a', `${sidebar}<main>${unit('conv-a')}</main>`);
-    page.doc.querySelector('a')?.addEventListener('click', () => page.go('/c/conv-b', `${sidebar}<main>${unit('conv-b')}</main>`));
-    await chatgptAdapter.openConversation?.('https://chatgpt.com/c/conv-b', { pollMs: 0, timeoutMs: 100 });
+    page.doc.querySelector('a')?.addEventListener('click', () => page.go(path, `${sidebar}<main>${unit('conv-b')}</main>`));
+    await chatgptAdapter.openConversation!(`https://chatgpt.com${target}`, { pollMs: 0, timeoutMs: 100 });
     expect(page.doc.querySelector('[data-chatgpt-search-message-ids]')?.getAttribute('data-chatgpt-search-message-ids')).toBe('conv-b');
   });
 

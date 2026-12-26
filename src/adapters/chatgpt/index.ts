@@ -7,7 +7,7 @@ import {
   type IncompleteCause,
   type SidebarConversation,
 } from '../../core/sidebar';
-import { ownerDocument } from '../../core/dom';
+import { ownerDocument, sameConversationPath } from '../../core/dom';
 import { ExtractionError } from '../../core/errors';
 import {
   ERR_CHATGPT_LOAD_OLDER_STALLED,
@@ -367,7 +367,7 @@ function documentOrigin(root: ParentNode): string {
  */
 async function openConversation(url: string, opts: OpenConversationOptions = {}): Promise<void> {
   const targetPath = new URL(url, location.origin).pathname;
-  const onTargetRoute = () => location.pathname === targetPath;
+  const onTargetRoute = () => sameConversationPath(location.pathname, targetPath);
   if (onTargetRoute() && hasRenderedMessages()) return;
 
   const anchor = findSidebarAnchor(targetPath);
@@ -407,7 +407,7 @@ function findSidebarAnchor(targetPath: string): HTMLAnchorElement | null {
   if (!history) return null;
   for (const anchor of history.querySelectorAll<HTMLAnchorElement>(selectors.sidebarConversationLink)) {
     const href = anchor.getAttribute('href');
-    if (href && new URL(href, location.origin).pathname === targetPath) return anchor;
+    if (href && sameConversationPath(new URL(href, location.origin).pathname, targetPath)) return anchor;
   }
   return null;
 }
