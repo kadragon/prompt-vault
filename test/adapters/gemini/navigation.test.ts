@@ -58,7 +58,7 @@ describe('geminiAdapter.openConversation', () => {
     expect(doc.querySelector('user-query')?.textContent).toBe('new target');
   });
 
-  it('tells a swapped conversation apart by its exchange ids when the text is identical', async () => {
+  it.each([`/app/${TARGET}`, `/app/${TARGET}/`])('detects swapped exchange ids for identical text on %s', async (path) => {
     // The fingerprint covers each exchange's id as well as its text, so a target that renders
     // the same words as the outgoing chat is still recognized as a different conversation.
     const { doc, state } = installLivePage(
@@ -66,7 +66,7 @@ describe('geminiAdapter.openConversation', () => {
       '/app/' + OTHER,
     );
     doc.querySelector('a')?.addEventListener('click', () => {
-      setPathname(state, `/app/${TARGET}`);
+      setPathname(state, path);
       doc.body.innerHTML = exchange('same words', 'c_new');
     });
 
@@ -74,10 +74,10 @@ describe('geminiAdapter.openConversation', () => {
     expect(doc.querySelector('.conversation-container')?.getAttribute('id')).toBe('c_new');
   });
 
-  it('returns immediately when the target route is already rendered', async () => {
+  it.each([`/app/${TARGET}`, `/app/${TARGET}/`])('returns immediately when %s is already rendered', async (path) => {
     const { doc } = installLivePage(
       `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${exchange('already here')}</body>`,
-      `/app/${TARGET}`,
+      path,
     );
     let clicks = 0;
     doc.querySelector('a')?.addEventListener('click', () => {

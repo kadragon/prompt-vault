@@ -7,7 +7,7 @@ import {
   isPortClamped,
   type SidebarConversation,
 } from '../../core/sidebar';
-import { ownerDocument } from '../../core/dom';
+import { ownerDocument, sameConversationPath } from '../../core/dom';
 import { ExtractionError } from '../../core/errors';
 import {
   ERR_CLAUDE_ARTIFACT_AND_ATTACHMENT,
@@ -488,7 +488,7 @@ async function openFromList(
     throw new ExtractionError(list.urlMalformed);
   }
 
-  if (location.pathname === `/chat/${target.id}` && hasRenderedMessages()) return;
+  if (sameConversationPath(location.pathname, `/chat/${target.id}`) && hasRenderedMessages()) return;
 
   const anchor = await list.findLink(target.id, pollMs, timeoutMs);
   if (!anchor) {
@@ -558,7 +558,7 @@ async function waitForOpenedConversation(
   let stable = 0;
   while (Date.now() < deadline) {
     await delay(pollMs);
-    const turns = location.pathname === `/chat/${id}` ? renderedTurns() : [];
+    const turns = sameConversationPath(location.pathname, `/chat/${id}`) ? renderedTurns() : [];
     const changed = turns.filter(({ node, text }) => before.get(node) !== text);
     if (changed.length && changed.length === turns.length) return true;
     const answersReplaced = turns.every(({ node, text }) => {
