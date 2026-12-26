@@ -1253,7 +1253,7 @@ function readUserContent(query: Element): string {
   const lines = Array.from(scope.querySelectorAll(selectors.userQueryLine));
   if (lines.length > 0) {
     const text = lines
-      .map((line) => (line.textContent ?? '').trim())
+      .map((line) => (line.textContent ?? '').trimEnd())
       .join('\n')
       .trim();
     // The prompt is literal text the user typed, and `Message.content` is Markdown by

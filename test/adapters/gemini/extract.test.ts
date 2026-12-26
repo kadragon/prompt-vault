@@ -101,6 +101,19 @@ describe('geminiAdapter.extract', () => {
     expect(convo.messages[0].content).toBe('first line\nsecond line');
   });
 
+  it('keeps indentation inside a multiline prompt', async () => {
+    const html = exchange(
+      '<user-query><div class="query-text">' +
+        '<p class="query-text-line">server:</p>' +
+        '<p class="query-text-line">  port: 8080  </p>' +
+        '<p class="query-text-line">  host: localhost</p>' +
+        '</div></user-query>' +
+        modelResponse('<p>reply</p>'),
+    );
+    const convo = await geminiAdapter.extract(docFrom(html));
+    expect(convo.messages[0].content).toBe('server:\n  port: 8080\n  host: localhost');
+  });
+
   it('trims leading and trailing blank lines but not interior ones', async () => {
     const html = exchange(
       '<user-query><div class="query-text">' +

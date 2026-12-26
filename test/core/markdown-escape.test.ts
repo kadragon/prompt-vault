@@ -190,6 +190,10 @@ describe('escapeMarkdownBlock — whole-line constructs', () => {
     expect(escapeMarkdownBlock('   three spaces')).toBe('   three spaces');
   });
 
+  it('keeps the escape on an indented setext underline out of a code block', () => {
+    expect(escapeMarkdownBlock('Title\n\n    ====')).toBe('Title\n\n\u00a0   \\====');
+  });
+
   it('keeps a leading tab from opening a code block', () => {
     // A tab advances to the next multiple of four columns, so these all reach the
     // same indent four spaces do.
