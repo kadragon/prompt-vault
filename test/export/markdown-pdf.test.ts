@@ -77,6 +77,25 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it.each([
+    ['Fact!', 'Fact\\!'],
+    ['Fact\\!', 'Fact\\\\\\!'],
+    ['Fact! ', 'Fact! '],
+  ])('keeps the punctuation and clickable citation after %s', (before, escaped) => {
+    const markdown = md('<p>' + before + '<span><a href="https://example.org/a">Source</a></span></p>');
+    expect(markdown).toBe(escaped + '[Source](https://example.org/a)');
+    expect(runs(markdown)).toEqual([
+      { text: before },
+      { text: 'Source', link: 'https://example.org/a', style: 'link' },
+    ]);
+  });
+
+  it('keeps a real image after an exclamation mark', () => {
+    const markdown = md('<p>Look!<img src="https://example.org/p.png" alt="chart"></p>');
+    expect(markdown).toBe('Look!![chart](https://example.org/p.png)');
+    expect(allText(render(markdown))).toBe('Look!chart');
+  });
+
   it('keeps a link clickable through surrounding strong', () => {
     const markdown = md('<p><strong>see <a href="https://example.com">here</a></strong></p>');
     expect(runs(markdown)).toEqual([

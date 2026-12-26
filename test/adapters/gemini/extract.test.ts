@@ -203,18 +203,21 @@ describe('geminiAdapter.extract', () => {
     expect(convo.messages[19].content).toBe('a 9');
   });
 
-  it('describes a prompt holding only a file, without failing the export for lack of text', async () => {
+  it.each([
+    ['notes', '[File: notes.txt]'],
+    ['report[1](draft)', '[File: report\\[1\\](draft).txt]'],
+  ])('describes a file-only prompt for %s.txt', async (name, marker) => {
     // The screen-reader label is all that is left of the text; the attachment is the message.
     const html = exchange(
       '<user-query><user-query-file-carousel><user-query-file-preview>' +
-        '<div data-test-id="uploaded-file"><filename-label>notes</filename-label>' +
+        `<div data-test-id="uploaded-file"><filename-label>${name}</filename-label>` +
         '<extension-label>TXT</extension-label></div>' +
         '</user-query-file-preview></user-query-file-carousel>' +
         '<div class="query-text"><span class="cdk-visually-hidden">말씀하신 내용</span></div></user-query>' +
         modelResponse('<p>reply</p>'),
     );
     const convo = await geminiAdapter.extract(docFrom(html));
-    expect(convo.messages[0]).toEqual({ role: 'user', content: '[File: notes.txt]' });
+    expect(convo.messages[0]).toEqual({ role: 'user', content: marker });
   });
 
   it('fails loud when a prompt attachment preview has an unknown shape', async () => {
