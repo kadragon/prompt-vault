@@ -235,10 +235,31 @@ describe('Claude navigation openers', () => {
     expect(doc.querySelector('.standard-markdown')?.textContent).toBe('project target');
   });
 
-  it('accepts a target whose rendered shape is indistinguishable from the outgoing one', async () => {
-    // `messageSignature()` carries only row indices, turn count and two text LENGTHS, so two
-    // same-shaped conversations produce the same string. Waiting for it to CHANGE would stall
-    // until the timeout and report a correctly loaded chat as skipped.
+  it('waits for a delayed equal-length text swap on a reused node after the route moves', async () => {
+    vi.useFakeTimers();
+    const { doc, state } = installLivePage(`<body><aside>${LISTED_LINK}</aside>${OPEN_TURN}</body>`, '/chat/current');
+    const turn = doc.querySelector('.standard-markdown')!;
+    doc.querySelector('a')!.addEventListener('click', () => {
+      setPathname(state, '/chat/listed');
+      setTimeout(() => { turn.textContent = 'updated'; }, 900);
+    });
+
+    const opened = claudeAdapter.openConversation!('https://claude.ai/chat/listed').then(() => turn.textContent);
+    await vi.runAllTimersAsync();
+    expect(await opened).toBe('updated');
+  });
+
+  it('times out when the target route keeps the outgoing turns', async () => {
+    vi.useFakeTimers();
+    const { doc, state } = installLivePage(`<body><aside>${LISTED_LINK}</aside>${OPEN_TURN}</body>`, '/chat/current');
+    doc.querySelector('a')!.addEventListener('click', () => setPathname(state, '/chat/listed'));
+
+    const opened = claudeAdapter.openConversation!('https://claude.ai/chat/listed').catch((error: Error) => error);
+    await vi.runAllTimersAsync();
+    expect(await opened).toEqual(new ExtractionError(ERR_CLAUDE_OPEN_TIMED_OUT));
+  });
+
+  it.each(['bbb', 'aaa'])('accepts a remounted turn with the same shape (%s)', async (text) => {
     const { doc, state } = installLivePage(
       '<body><aside aria-label="Sidebar"><a href="/chat/twin" aria-label="Twin">Twin</a></aside>' +
         '<div data-index="0"><div class="standard-markdown">aaa</div></div></body>',
@@ -246,12 +267,12 @@ describe('Claude navigation openers', () => {
     );
     doc.querySelector('a')?.addEventListener('click', () => {
       setPathname(state, '/chat/twin');
-      doc.body.innerHTML = '<div data-index="0"><div class="standard-markdown">bbb</div></div>';
+      doc.body.innerHTML = `<div data-index="0"><div class="standard-markdown">${text}</div></div>`;
     });
 
     await claudeAdapter.openConversation?.('https://claude.ai/chat/twin', { pollMs: 0, timeoutMs: 100 });
     expect(state.pathname).toBe('/chat/twin');
-    expect(doc.querySelector('.standard-markdown')?.textContent).toBe('bbb');
+    expect(doc.querySelector('.standard-markdown')?.textContent).toBe(text);
   });
 
   it('does not accept the target route until its turns have rendered', async () => {
