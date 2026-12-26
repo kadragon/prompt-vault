@@ -62,8 +62,11 @@ const TOKEN: Record<ShareCandidateKind | 'term', string> = {
 // review modal recomputes on every change. A left-boundary lookbehind was tried first
 // and dropped: it missed the second of two touching addresses (`a@x.com.b@y.com`) and
 // left runs broken by `* ' \` quadratic.
-const LOCAL_CHARS = String.raw`A-Za-z0-9._%+\-\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F`;
-const LOCAL_ATOM = String.raw`(?:[${LOCAL_CHARS}]|\\[${LOCAL_CHARS}_*~|'\`])+`;
+// Keep accents attached to Latin letters without normalizing the message:
+// review choices and masking both index the original UTF-16 string.
+const LATIN_LETTERS = String.raw`A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F`;
+const COMBINING_MARKS = '[\\u0300-\\u036F]';
+const LOCAL_ATOM = String.raw`(?:\\?[${LATIN_LETTERS}]${COMBINING_MARKS}*|\\?[0-9._%+\-]|\\[*~|'\`])+`;
 const EMAIL = new RegExp(
   String.raw`(?=[^\s@]{1,128}@)(?<!(?:^|[^\\])(?:\\\\)*\\)${LOCAL_ATOM}(?:[*~|'\`]+${LOCAL_ATOM})*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`,
   'g',
@@ -274,7 +277,6 @@ function termSource(term: string): string {
 }
 
 // Combining Diacritical Marks: what NFD splits off Latin letters (`é` → `e` + U+0301).
-const COMBINING_MARKS = '[\\u0300-\\u036F]';
 const COMBINING_MARK = new RegExp(`^${COMBINING_MARKS}$`);
 
 const ASCII_PUNCTUATION = /^[!-/:-@[-`{-~]$/;
@@ -293,7 +295,7 @@ const TERM_WORD_GAP = `${TERM_GAP_SIDE}\\s+${TERM_GAP_SIDE}`;
 // mixed form like `Işık` from `ışık` or `IŞIK`, and a Turkish name is often written that way.
 const TURKISH_I = new Set(['i', 'I', 'ı', 'İ']);
 // ASCII letters and digits plus Latin-1 Supplement and Latin Extended-A/B letters.
-const LATIN_WORD_CLASS = '[A-Za-z0-9\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u024F]';
+const LATIN_WORD_CLASS = `[${LATIN_LETTERS}0-9]`;
 const LATIN_WORD_CHAR = new RegExp(`^${LATIN_WORD_CLASS}$`);
 
 // Every occurrence of one term, overlapping ones included (`아아` twice in `아아아`):
