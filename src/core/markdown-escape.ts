@@ -131,7 +131,8 @@ export function escapeMarkdownText(
     // Block markers only matter at the very start of a line (optional leading
     // whitespace tolerated). A leading `*` that was already escaped by the inline
     // pass now begins with `\`, so these regexes cannot double-escape it.
-    out = out.replace(/^(\s*)([#>\-*+])/, '$1\\$2');
+    // Three or more tildes can open a fence even without adjacent text.
+    out = out.replace(/^(\s*)([#>\-*+]|~{3})/, '$1\\$2');
     // Ordered-list marker: digits + `.`/`)` only form a list when followed by a
     // space or end-of-run — otherwise it is a decimal (`1.23`), not a marker.
     out = out.replace(/^(\s*)(\d+)([.)])(?=\s|$)/, '$1$2\\$3');
