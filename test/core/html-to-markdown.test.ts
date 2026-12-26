@@ -36,6 +36,11 @@ describe('htmlToMarkdown', () => {
     );
   });
 
+  it('escapes literal character references only in prose and link labels', () => {
+    expect(md('<p>Use &amp;nbsp; <code>&amp;lt;</code> <a href="https://example.org/&amp;lt;">&amp;#65;</a></p>'))
+      .toBe('Use \\&nbsp; `&lt;` [\\&#65;](https://example.org/&lt;)');
+  });
+
   it('escapes tags in prose while preserving generated code and rules', () => {
     expect(md('<p>Use &lt;div&gt; <code>&lt;pre&gt;</code></p><hr>'))
       .toBe('Use \\<div> `<pre>`\n\n---');
