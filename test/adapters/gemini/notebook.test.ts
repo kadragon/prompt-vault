@@ -236,6 +236,8 @@ describe('geminiAdapter.openProjectConversation', () => {
     { change: 'renamed', listed: ['Twin', 'Twin'], current: ['Twin', 'Renamed'] },
     { change: 'duplicated', listed: ['Other', 'Twin'], current: ['Twin', 'Twin'] },
     { change: 'shared by fewer rows', listed: ['Twin', 'Twin', 'Twin'], current: ['Twin', 'Twin', 'Other'] },
+    { change: 'cleared', listed: ['Other', 'Gemini conversation'], current: ['Other', ''] },
+    { change: 'set to the fallback label', listed: ['Other', ''], current: ['Other', 'Gemini conversation'] },
   ])('refuses to click when the selected title is $change', async ({ listed, current }) => {
     const { doc, go } = installLivePage(sidebar(NOTEBOOK) + history(...current), HOME);
     wireRows(doc, go, [CHAT_A, CHAT_B, 'cccccccccccccccc']);
@@ -266,11 +268,11 @@ describe('geminiAdapter.openProjectConversation', () => {
     expect(location.pathname).toBe(HOME);
   });
 
-  it('refuses a chat that opens under a different title than the ticked row', async () => {
-    const { doc, go } = installLivePage(sidebar(NOTEBOOK) + history('First', 'Second'), HOME);
+  it.each(['Second', 'Gemini conversation'])('refuses a chat that opens under a different title than "%s"', async (title) => {
+    const { doc, go } = installLivePage(sidebar(NOTEBOOK) + history('First', title), HOME);
     wireRows(doc, go, [CHAT_A, CHAT_B], [undefined, 'Somebody else']);
     await expect(
-      geminiAdapter.openProjectConversation!(memberUrl(['First', 'Second'], 1), { pollMs: 0, timeoutMs: 30 }),
+      geminiAdapter.openProjectConversation!(memberUrl(['First', title], 1), { pollMs: 0, timeoutMs: 30 }),
     ).rejects.toThrow(new ExtractionError(ERR_GEMINI_NOTEBOOK_OPEN_MISMATCH));
   });
 
@@ -335,6 +337,7 @@ describe('geminiAdapter.openProjectConversation', () => {
       `https://gemini.google.com${HOME}`,
       `https://gemini.google.com${HOME}#pv-row=x&pv-count=1&pv-title=First&pv-title-count=1`,
       `https://gemini.google.com${HOME}#pv-row=0&pv-title=First&pv-title-count=1`,
+      `https://gemini.google.com${HOME}#pv-row=0&pv-count=1&pv-title-count=1`,
       `https://gemini.google.com${HOME}#pv-row=0&pv-count=1&pv-title=First`,
       `https://gemini.google.com${HOME}#pv-row=0&pv-count=1&pv-title=First&pv-title-count=x`,
       `https://gemini.google.com${HOME}#pv-row=0&pv-count=1&pv-title=First&pv-title-count=0`,

@@ -680,7 +680,7 @@ function parseNotebookMemberUrl(url: string, origin: string): NotebookMember | n
     const rawCount = params.get(NOTEBOOK_COUNT_PARAM) ?? '';
     const rawTitleCount = params.get(NOTEBOOK_TITLE_COUNT_PARAM) ?? '';
     const title = params.get(NOTEBOOK_TITLE_PARAM);
-    if (!notebookId || !title || ![rawIndex, rawCount, rawTitleCount].every((s) => /^\d+$/.test(s))) return null;
+    if (!notebookId || title === null || ![rawIndex, rawCount, rawTitleCount].every((s) => /^\d+$/.test(s))) return null;
     const index = Number(rawIndex);
     const count = Number(rawCount);
     const titleCount = Number(rawTitleCount);
@@ -701,9 +701,9 @@ function notebookMemberUrl(origin: string, member: NotebookMember): string {
   return `${origin}/notebook/${member.notebookId}#${params.toString()}`;
 }
 
-/** The member's displayed title. Localized auto-titles are read, never matched as selectors. */
+/** Keep untitled rows distinct from chats literally named "Gemini conversation" until display. */
 function notebookRowTitle(row: Element): string {
-  return (row.querySelector(selectors.notebookChatTitle)?.textContent ?? '').trim() || FALLBACK_TITLE;
+  return (row.querySelector(selectors.notebookChatTitle)?.textContent ?? '').trim();
 }
 
 /**
@@ -765,7 +765,7 @@ function listProjectConversations(root: ParentNode = document): SidebarConversat
   for (const { title } of rows) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
   return rows.map(({ title }, index) => ({
     id: `notebook:${notebookId}:${index}`,
-    title,
+    title: title || FALLBACK_TITLE,
     url: notebookMemberUrl(origin, { notebookId, index, title, count: rows.length, titleCount: titleCounts.get(title)! }),
   }));
 }
@@ -823,7 +823,7 @@ async function openProjectConversation(url: string, opts: OpenConversationOption
  * polled out before it counts; an untitled row has nothing to compare and is accepted.
  */
 async function assertOpenedMember(member: NotebookMember, pollMs: number, timeoutMs: number): Promise<void> {
-  if (member.title === FALLBACK_TITLE) return;
+  if (!member.title) return;
   const deadline = Date.now() + timeoutMs;
   // The raw title, not `deriveTitle`: that maps a chat literally titled "Google Gemini" to the
   // untitled fallback, and the check would then reject a correct open (raised in review).
