@@ -169,11 +169,9 @@ function escapeBlockLine(line: string): string {
   // setext H2. The `-` form already comes back escaped as a bullet marker; `=` has no
   // inline meaning at all, so escaping the first character is what makes the run
   // literal.
-  if (SETEXT_UNDERLINE.test(line) && line.trimStart().startsWith('=')) {
-    const indent = line.slice(0, line.length - line.trimStart().length);
-    return `${indent}\\${line.trimStart()}`;
-  }
-  const escaped = escapeMarkdownText(line, true);
+  const escaped = SETEXT_UNDERLINE.test(line) && line.trimStart().startsWith('=')
+    ? line.replace('=', '\\=')
+    : escapeMarkdownText(line, true);
   // Four leading columns open an indented code block, which would swallow the line's
   // own escaping and print it as code. A tab advances to the next multiple of four, so
   // up to three spaces followed by one reaches the same column as four spaces do. The
