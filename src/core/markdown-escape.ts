@@ -188,11 +188,11 @@ function escapeBlockLine(line: string): string {
 const HTML_TAG_START = /^<\/?[a-z][a-z0-9-]*(?=\s|\/?>|$)/i;
 
 // GFM absorbs the added backslash into a bare URL (as %5C) and still reads
-// the tag. Keep the original spelling there. Scan only the adjoining token.
+// the tag. Keep the original spelling there. A scheme alone has no host to link.
 function followsBareUrl(text: string, at: number): boolean {
   let start = at;
   while (start > 0 && !/[\s<>]/.test(text[start - 1])) start--;
-  return /\b(?:(?:https?|ftp):\/\/|www\.)/i.test(text.slice(start, at));
+  return /\b(?:(?:https?|ftp):\/\/.|www\.)/i.test(text.slice(start, at));
 }
 
 // A Markdown reader decodes these in prose. Escape the shape of a reference
@@ -229,7 +229,7 @@ function escapeInline(text: string, prevChar: string, nextChar: string, atLineSt
       ch === '|' ||
       (ch === '&' && i >= continuation && CHARACTER_REFERENCE.test(text.slice(i)) && !inUrl(i)) ||
       (ch === '<' && ((text[i + 1] ?? nextChar) === '!' ||
-        (HTML_TAG_START.test(text.slice(i)) && !followsBareUrl(text, i))))
+        (((text[i + 1] ?? nextChar) === '?' || HTML_TAG_START.test(text.slice(i))) && !followsBareUrl(text, i))))
     ) {
       out += `\\${ch}`;
       i++;
