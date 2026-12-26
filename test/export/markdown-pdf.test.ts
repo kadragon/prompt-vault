@@ -400,6 +400,27 @@ describe('block formatting', () => {
     expect(nodes).toHaveLength(1);
     expect(allText(nodes[0])).toBe('child');
     expect(JSON.stringify(nodes)).not.toContain('"text":"-"');
+    expect(nodes[0].ul).toMatchObject([{ stack: [{ ul: [{ text: 'child' }] }] }]);
+  });
+
+  it.each([['ul', '-'], ['ol', '1.']])('counts an item holding only a nested %s before the next sibling', (tag, marker) => {
+    const markdown = md(`<ol start="3"><li><${tag}><li>child</li></${tag}></li><li>four</li></ol>`);
+    expect(markdown).toBe(`3.\n   ${marker} child\n4. four`);
+    expect(render(markdown)).toMatchObject([{
+      start: 3,
+      ol: [{ stack: [{ [tag]: [{ text: 'child' }] }] }, { text: 'four' }],
+    }]);
+  });
+
+  it.each(['ol', 'ul'])('keeps adjacent nested lists distinct when %s comes first', (first) => {
+    const numbered = '<ol start="7"><li>seven</li></ol>';
+    const bullets = '<ul><li>bullet</li></ul>';
+    const children = first === 'ol' ? numbered + bullets : bullets + numbered;
+    const markdown = md(`<ul><li>parent${children}</li></ul>`);
+    const ol = { start: 7, ol: [{ text: 'seven' }] };
+    const ul = { ul: [{ text: 'bullet' }] };
+    const lists = first === 'ol' ? [ol, ul] : [ul, ol];
+    expect(render(markdown)).toMatchObject([{ ul: [{ stack: [{ text: 'parent' }, ...lists] }] }]);
   });
 
   it('keeps an empty ordered item so the numbering does not restart', () => {
