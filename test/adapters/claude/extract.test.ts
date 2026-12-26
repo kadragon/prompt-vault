@@ -125,17 +125,20 @@ describe('claudeAdapter.extract', () => {
     expect(convo.messages[1].content).toBe('still reasoning');
   });
 
-  it('retains a measured artifact card in the corresponding assistant message', async () => {
+  it.each([
+    ['Pv probe artifact', 'HTML', '[Artifact: Pv probe artifact (HTML)]'],
+    ['report[1](draft)', '[JS](code)', '[Artifact: report\\[1\\](draft) (\\[JS\\](code))]'],
+  ])('retains the literal artifact title and format for %s', async (title, format, marker) => {
     const html =
       '<body>' +
       '<div data-index="0"><div data-testid="user-message"><p>a question</p></div></div>' +
       '<div data-index="1">' +
       '<div class="group/artifact-block"><div class="artifact-block-cell">' +
-      '<div class="leading-tight text-sm line-clamp-1">Pv probe artifact</div>' +
+      `<div class="leading-tight text-sm line-clamp-1">${title}</div>` +
       // The measured kind string, not a bare token: the card renders `<localized noun> · <FORMAT>`
       // (2026-07-29 dumped `"코드"` / `"·"` / `"HTML"` as this node's text; 2026-08-10 recorded
       // `문서 · MD` and `코드 · JSX`). Only the trailing token reaches the export.
-      '<div class="text-xs line-clamp-1">코드 · HTML</div>' +
+      `<div class="text-xs line-clamp-1">코드 · ${format}</div>` +
       '</div></div>' +
       '<div class="standard-markdown"><p>the answer</p></div>' +
       '</div>' +
@@ -143,7 +146,7 @@ describe('claudeAdapter.extract', () => {
     const convo = await claudeAdapter.extract(docFrom(html));
     expect(convo.messages).toEqual([
       { role: 'user', content: 'a question' },
-      { role: 'assistant', content: '[Artifact: Pv probe artifact (HTML)]\n\nthe answer' },
+      { role: 'assistant', content: `${marker}\n\nthe answer` },
     ]);
   });
 
@@ -399,19 +402,22 @@ describe('claudeAdapter.extract', () => {
       expect(convo.messages[1]).toEqual({ role: 'user', content: '[File: report.pdf]' });
     });
 
-    it('reads the file-card shape too, which renders no `<img>` in the row', async () => {
+    it.each([
+      ['pv-probe-note.txt', '[File: pv-probe-note.txt]'],
+      ['report[1](draft).pdf', '[File: report\\[1\\](draft).pdf]'],
+    ])('reads the file card without an image for %s', async (name, marker) => {
       // The second measured tile shape (2026-07-29). Neither shape may be selected by file
       // type — a PNG was measured producing each — so both are read.
       const html =
         '<body>' +
         attachmentRow(
           0,
-          '<div data-testid="file-thumbnail"><button><div><h3>pv-probe-note.txt</h3></div></button></div>',
+          `<div data-testid="file-thumbnail"><button><div><h3>${name}</h3></div></button></div>`,
         ) +
         '<div data-index="1"><div class="standard-markdown"><p>an answer</p></div></div>' +
         '</body>';
       const convo = await claudeAdapter.extract(docFrom(html));
-      expect(convo.messages[0]).toEqual({ role: 'user', content: '[File: pv-probe-note.txt]' });
+      expect(convo.messages[0]).toEqual({ role: 'user', content: marker });
     });
 
     it('reports the attachment on a mixed turn instead of exporting the text alone', async () => {

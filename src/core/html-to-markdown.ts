@@ -395,6 +395,9 @@ function serializeInlineNodes(nodes: Node[], inTable = false, guarded = !nodes.s
     // neither emits anything nor separates two code spans that surround it.
     if (chunk === '') continue;
     flushCode();
+    // Only a link opens with a bare "[" here. A literal "!" immediately before
+    // it would turn the link into an image. Text backslashes are already doubled.
+    if (out.endsWith('!') && chunk.startsWith('[')) out = out.slice(0, -1) + '\\!';
     append(joinGap(out, chunk));
   }
   flushCode();

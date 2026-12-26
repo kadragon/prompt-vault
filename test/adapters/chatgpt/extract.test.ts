@@ -93,12 +93,15 @@ describe('chatgptAdapter.extract — shapes the fixtures do not hold', () => {
     ).rejects.toBeInstanceOf(ExtractionError);
   });
 
-  it('describes a file-only user turn instead of dropping it', async () => {
+  it.each([
+    ['pasted text (1).txt', '[File: pasted text (1).txt]'],
+    ['report[1](draft).pdf', '[File: report\\[1\\](draft).pdf]'],
+  ])('describes a file-only user turn for %s', async (name, marker) => {
     const convo = await extractHtml(
-      page('T', turn('t1', userUnit('u1', null, fileTile('pasted text (1).txt')), assistantUnit('a1 a1', '<p>ok</p>'))),
+      page('T', turn('t1', userUnit('u1', null, fileTile(name)), assistantUnit('a1 a1', '<p>ok</p>'))),
     );
     expect(convo.messages).toHaveLength(2);
-    expect(convo.messages[0].content).toBe('[File: pasted text (1).txt]');
+    expect(convo.messages[0].content).toBe(marker);
   });
 
   it('describes an image-only user turn — no bubble at all — instead of dropping it', async () => {
