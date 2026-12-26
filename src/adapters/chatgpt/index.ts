@@ -595,9 +595,17 @@ export async function extract(root: ParentNode = document, options: AutoScrollOp
   const doc = globalThis.document;
   if (root === doc) {
     const path = doc.defaultView?.location?.pathname;
-    messages = await collectVirtualizedTurns(doc, options);
-    // Even the snapshot fallback can yield while reading code, before we attach the title and URL.
-    if (doc.defaultView?.location?.pathname !== path) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
+    const requireSamePath = (): void => {
+      if (doc.defaultView?.location?.pathname !== path) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
+    };
+    try {
+      messages = await collectVirtualizedTurns(doc, options);
+    } catch (error) {
+      // Navigation can also make the old turns unreadable during a snapshot.
+      requireSamePath();
+      throw error;
+    }
+    requireSamePath();
   } else {
     messages = await readSnapshot(root, options);
   }

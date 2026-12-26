@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { chatgptAdapter } from '../../../src/adapters/chatgpt';
 import { ExtractionError } from '../../../src/core/errors';
-import { ERR_CONVERSATION_CHANGED } from '../../../src/strings';
+import { ERR_CONVERSATION_CHANGED, ERR_TURNS_UNREADABLE } from '../../../src/strings';
 import type { Conversation } from '../../../src/core/conversation';
 import { IMAGE_TILE, assistantUnit, fileTile, page, turn, userMarkdownBubble, userUnit } from './markup';
 
@@ -29,9 +29,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 describe('chatgptAdapter.extract — live snapshot without a scroll container', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  function livePage() {
+  function livePage(...replies: string[]) {
     const window = new Window({ url: 'https://chatgpt.com/c/old' });
-    window.document.write(page('Old chat', turn('t1', userUnit('u1', 'Old question'))));
+    window.document.write(page('Old chat', turn('t1', userUnit('u1', 'Old question'), ...replies)));
     vi.stubGlobal('document', window.document);
     return window;
   }
@@ -42,6 +42,16 @@ describe('chatgptAdapter.extract — live snapshot without a scroll container', 
     window.history.pushState(null, '', '/c/new');
     window.document.title = 'New chat';
     await expect(pending).rejects.toThrow(ERR_CONVERSATION_CHANGED);
+  });
+
+  it.each([
+    ['/c/new', ERR_CONVERSATION_CHANGED],
+    ['/c/old#turn', ERR_TURNS_UNREADABLE],
+  ])('reports the correct error when an unreadable snapshot finishes at %s', async (path, error) => {
+    const window = livePage(assistantUnit('a1 a1', ''));
+    const pending = chatgptAdapter.extract();
+    window.history.pushState(null, '', path);
+    await expect(pending).rejects.toThrow(error);
   });
 
   it('keeps the snapshot when only the query and fragment change', async () => {
