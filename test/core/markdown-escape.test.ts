@@ -153,6 +153,14 @@ describe('escapeMarkdownText', () => {
 // Plain page text an adapter read with `textContent`. `Message.content` is Markdown by
 // contract, so this text has to survive as the literal characters the reader saw.
 describe('escapeMarkdownBlock', () => {
+  it('escapes processing instructions so plain PHP cannot hide later turns', () => {
+    expect(escapeMarkdownBlock('<?php\necho 1;')).toBe('\\<?php\necho 1;');
+  });
+
+  it('keeps a literal host placeholder visible after a scheme', () => {
+    expect(escapeMarkdownBlock('https://<host>/path')).toBe('https://\\<host>/path');
+  });
+
   it('keeps literal HTML tags from opening raw HTML in the exported conversation', () => {
     expect(escapeMarkdownBlock('<pre>\n<TEXTAREA rows="2">\n<div>text</div>'))
       .toBe('\\<pre>\n\\<TEXTAREA rows="2">\n\\<div>text\\</div>');

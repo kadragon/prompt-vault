@@ -71,6 +71,11 @@ describe('htmlToMarkdown', () => {
     expect(md('<ul><li>parent<ul><li>child</li></ul></li></ul>')).toBe('- parent\n  - child');
   });
 
+  it('leaves the PHP opener intact in generated code fences', () => {
+    expect(md('<pre><code class="language-php">&lt;?php\necho 1;</code></pre>'))
+      .toBe('```php\n<?php\necho 1;\n```');
+  });
+
   it('preserves blank lines in code strings while collapsing repeated prose breaks', () => {
     const code = 'print(len("""a\n\n\nb"""))';
     const html = '<p>before<br><br><br>after</p><pre><code class="language-python">' + code + '</code></pre>';
