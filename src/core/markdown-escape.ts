@@ -187,6 +187,14 @@ function escapeBlockLine(line: string): string {
 // Match the tag name boundary so angle autolinks (<https:...>, <a@...>) stay intact.
 const HTML_TAG_START = /^<\/?[a-z][a-z0-9-]*(?=\s|\/?>|$)/i;
 
+// GFM absorbs the added backslash into a bare URL (as %5C) and still reads
+// the tag. Keep the original spelling there. Scan only the adjoining token.
+function followsBareUrl(text: string, at: number): boolean {
+  let start = at;
+  while (start > 0 && !/[\s<>]/.test(text[start - 1])) start--;
+  return /\b(?:(?:https?|ftp):\/\/|www\.)/i.test(text.slice(start, at));
+}
+
 // Single left-to-right scan over the ORIGINAL text so the backslashes we add
 // never perturb the neighbor lookups used for flanking classification. Escapes
 // `\`, `` ` ``, `[`, `]`, `|`, HTML openers and flanking `*`/`_`/`~` runs.
@@ -203,7 +211,8 @@ function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
       ch === '[' ||
       ch === ']' ||
       ch === '|' ||
-      (ch === '<' && ((text[i + 1] ?? nextChar) === '!' || HTML_TAG_START.test(text.slice(i))))
+      (ch === '<' && ((text[i + 1] ?? nextChar) === '!' ||
+        (HTML_TAG_START.test(text.slice(i)) && !followsBareUrl(text, i))))
     ) {
       out += `\\${ch}`;
       i++;

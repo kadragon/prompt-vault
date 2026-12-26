@@ -169,6 +169,13 @@ describe('escapeMarkdownBlock', () => {
     expect(escapeMarkdownBlock('<br/> <a/b@example.org>')).toBe('\\<br/> <a/b@example.org>');
   });
 
+  it('keeps a tag escape out of the preceding GFM autolink', () => {
+    for (const url of ['https://api.example.com/users/', 'http://example.org/', 'ftp://example.org/', 'www.example.org/']) {
+      expect(escapeMarkdownBlock('GET ' + url + '<id>')).toBe('GET ' + url + '<id>');
+      expect(escapeMarkdownBlock(url + ' <pre>')).toBe(url + ' \\<pre>');
+    }
+  });
+
   it('escapes emphasis a user typed literally', () => {
     expect(escapeMarkdownBlock('**literal**')).toBe('\\*\\*literal\\*\\*');
   });
