@@ -126,7 +126,7 @@ export function escapeMarkdownText(
   prevChar = ' ',
   nextChar = ' ',
 ): string {
-  let out = escapeInline(text, prevChar, nextChar);
+  let out = escapeInline(text, prevChar, nextChar, atLineStart);
   if (atLineStart) {
     // Block markers only matter at the very start of a line (optional leading
     // whitespace tolerated). A leading `*` that was already escaped by the inline
@@ -204,14 +204,14 @@ const CHARACTER_REFERENCE = /^&(?:[a-z][a-z0-9]{1,31}|#[0-9]{1,7}|#x[0-9a-f]{1,6
 // `\`, `` ` ``, `[`, `]`, `|`, HTML openers and flanking `*`/`_`/`~` runs.
 // Backslash is handled by the same branch, so it is always escaped as it is
 // read — no separate char is ever escaped ahead of its own backslash.
-function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
+function escapeInline(text: string, prevChar: string, nextChar: string, atLineStart: boolean): string {
   // GFM links URLs even after underscores and digits. A backslash inside
   // the query becomes %5C. Walk the URLs once for adjacent references.
   const urls = /(?<![a-z])(?:(?:https?|ftp):\/\/|www\.)[^\s<>]*|(?<=<)[a-z][a-z0-9+.-]{1,31}:[^\s<>]*(?=>)/gi;
   let url = text.includes('&') ? urls.exec(text) : null;
   // A text node can start halfway through a URL. With only one preceding
   // character available, keep the adjoining token as written until a gap.
-  const continuation = /\s/.test(prevChar) ? 0 : /^\S*/.exec(text)![0].length;
+  const continuation = atLineStart || /\s/.test(prevChar) ? 0 : /^\S*/.exec(text)![0].length;
   function inUrl(at: number): boolean {
     while (url && url.index + url[0].length <= at) url = urls.exec(text);
     return url !== null && url.index < at;

@@ -41,6 +41,10 @@ describe('htmlToMarkdown', () => {
       .toBe('Use \\&nbsp; `&lt;` [\\&#65;](https://example.org/&lt;)');
   });
 
+  it('starts fresh after a line break even when the previous line ended in a URL', () => {
+    expect(md('<p>https://example.org/<br>&amp;lt; bar</p>')).toBe('https://example.org/\n\\&lt; bar');
+  });
+
   it('keeps a query joined to a URL from the preceding inline node', () => {
     expect(md('<p><span>https://example.org/</span>?a=1&amp;amp;b=2 then &amp;lt;</p>'))
       .toBe('https://example.org/?a=1&amp;b=2 then \\&lt;');
