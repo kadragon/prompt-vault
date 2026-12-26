@@ -40,6 +40,13 @@ describe('geminiAdapter.extract', () => {
     expect(convo.title).toBe('Fixture conversation');
   });
 
+  it('preserves a conversation named after the provider', async () => {
+    const doc = loadFixture('short.html');
+    doc.title = 'Google Gemini - Google Gemini';
+    const convo = await geminiAdapter.extract(doc);
+    expect(convo.title).toBe('Google Gemini');
+  });
+
   it('falls back to a generic title when the page has no conversation title yet', async () => {
     const convo = await geminiAdapter.extract(
       docFrom(

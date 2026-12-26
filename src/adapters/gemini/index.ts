@@ -824,8 +824,7 @@ async function openProjectConversation(url: string, opts: OpenConversationOption
 async function assertOpenedMember(member: NotebookMember, pollMs: number, timeoutMs: number): Promise<void> {
   if (!member.title) return;
   const deadline = Date.now() + timeoutMs;
-  // The raw title, not `deriveTitle`: that maps a chat literally titled "Google Gemini" to the
-  // untitled fallback, and the check would then reject a correct open (raised in review).
+  // Require the suffix so a bare loading title cannot confirm a chat named "Google Gemini".
   const expected = `${member.title}${TITLE_SUFFIX}`;
   while ((document.title ?? '').split(LRM).join('').trim() !== expected) {
     if (Date.now() >= deadline) throw new ExtractionError(ERR_GEMINI_NOTEBOOK_OPEN_MISMATCH);
@@ -1414,7 +1413,7 @@ function normalizeCodeBlocks(root: Element): void {
 function deriveTitle(root: ParentNode): string {
   const raw = (ownerDocument(root)?.title ?? '').split(LRM).join('').trim();
   const title = raw.endsWith(TITLE_SUFFIX) ? raw.slice(0, -TITLE_SUFFIX.length).trim() : raw;
-  return title && title !== 'Google Gemini' ? title : 'Gemini conversation';
+  return title && raw !== 'Google Gemini' ? title : 'Gemini conversation';
 }
 
 function deriveUrl(root: ParentNode): string {

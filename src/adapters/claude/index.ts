@@ -2027,7 +2027,7 @@ function isThinkingBlock(el: Element): boolean {
 function deriveTitle(root: ParentNode): string {
   const raw = ownerDocument(root)?.title?.trim() ?? '';
   const title = raw.endsWith(TITLE_SUFFIX) ? raw.slice(0, -TITLE_SUFFIX.length).trim() : raw;
-  return title && title !== 'Claude' ? title : 'Claude conversation';
+  return title && raw !== 'Claude' ? title : 'Claude conversation';
 }
 
 function deriveUrl(root: ParentNode): string {
