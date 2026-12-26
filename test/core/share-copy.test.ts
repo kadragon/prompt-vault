@@ -43,6 +43,22 @@ describe('findShareCandidates', () => {
     ]);
   });
 
+  it.each(['José@example.com', 'Renée.Dubois@x.io', 'ǜ@x.io'])(
+    'keeps the whole decomposed address %s as one selectable match',
+    (composed) => {
+      const address = composed.normalize('NFD');
+      const prefix = '📩 메일은';
+      const content = escapeMarkdownText(`${prefix}${address}입니다`);
+      const input = single(content);
+      expect(findShareCandidates(input)).toEqual([
+        { kind: 'email', text: address, messageIndex: 0, start: prefix.length, end: prefix.length + address.length },
+      ]);
+      const review = prepareShareReview(input, NEUTRAL);
+      expect(review.preview(new Set(), []).copy.messages[0].content).toBe(`${prefix}[EMAIL]입니다`);
+      expect(review.preview(new Set(review.groups), []).copy.messages[0].content).toBe(content);
+    },
+  );
+
   it('does not include a trailing sentence period in an email', () => {
     expect(texts('Write to a@b.com.')).toEqual(['a@b.com']);
   });
