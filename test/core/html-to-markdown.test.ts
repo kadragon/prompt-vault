@@ -465,6 +465,16 @@ describe('serialization fidelity', () => {
     expect(md('<p><a href="https://e.com/a b)c">t</a></p>')).toBe('[t](<https://e.com/a%20b)c>)');
   });
 
+  it.each([
+    ['a  b', 'a%20%20b'],
+    ['a\u3000b', 'a%E3%80%80b'],
+    ['a%20 \u00a0b', 'a%20%20%C2%A0b'],
+    ['a\n\t b', 'a%20b'],
+  ])('encodes spaces in link and image destinations for %j', (path, encoded) => {
+    expect(md('<p><a href="https://e.com/' + path + '">t</a></p>')).toBe('[t](https://e.com/' + encoded + ')');
+    expect(md('<p><img src="https://e.com/' + path + '" alt="x"></p>')).toBe('![x](https://e.com/' + encoded + ')');
+  });
+
   it('drops a whitespace-only destination instead of linking to it', () => {
     expect(md('<p><a href="   ">t</a></p>')).toBe('t');
   });

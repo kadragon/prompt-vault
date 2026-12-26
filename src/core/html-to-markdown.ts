@@ -574,7 +574,11 @@ function linkDestination(href: string, inTable = false): string {
   // wrapped newline would also split the link across two lines when the PDF renderer
   // re-splits the document. Percent-encode instead, which is the standard spelling and
   // keeps the link clickable.
-  const spaced = href.replace(/\s+/g, '%20');
+  // Keep folding line breaks and tabs with their indentation. Other spaces are
+  // part of the URL, so preserve both their count and their UTF-8 spelling.
+  const spaced = href.replace(/\s+/g, (spaces) =>
+    /[\t-\r\u2028\u2029]/.test(spaces) ? '%20' : encodeURIComponent(spaces),
+  );
   // A GFM row is split on its unescaped `|` before any inline parsing, so a pipe here
   // tears the row it sits in. The destination is emitted after the cell-text escaping
   // decision (`escapeCellPipes`), so it has to encode its own — and percent-encoding,
