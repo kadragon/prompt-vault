@@ -203,8 +203,8 @@ describe('geminiAdapter.openProjectConversation', () => {
   });
 
   it('does not match against the partial list while it is still filling', async () => {
-    // Full list: 'Late' at 1 and again at 3; the member was listed at 3. While only the first two
-    // rows are in, the unique-title fallback would pick the one at 1 — the wrong chat.
+    // The member was listed at 3. While only the first two rows are in, its namesake at 1
+    // is the only match. Wait for the full list before checking the count.
     const full = ['A', 'Late', 'B', 'Late'];
     const { doc, go } = installLivePage(sidebar(NOTEBOOK) + loadingHistory('A', 'Late'), HOME);
     wireRows(doc, go, ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb']);
@@ -229,6 +229,20 @@ describe('geminiAdapter.openProjectConversation', () => {
     wireRows(doc, go, ['aaaaaaaaaaaaaaaa', CHAT_A, CHAT_B]);
     await geminiAdapter.openProjectConversation!(memberUrl(['First', 'Second'], 1), { pollMs: 0, timeoutMs: 200 });
     expect(location.pathname).toBe(`/app/${CHAT_B}`);
+  });
+
+  it.each([
+    { change: 'deleted', listed: ['Twin', 'Twin'], current: ['Twin'] },
+    { change: 'renamed', listed: ['Twin', 'Twin'], current: ['Twin', 'Renamed'] },
+    { change: 'duplicated', listed: ['Other', 'Twin'], current: ['Twin', 'Twin'] },
+    { change: 'shared by fewer rows', listed: ['Twin', 'Twin', 'Twin'], current: ['Twin', 'Twin', 'Other'] },
+  ])('refuses to click when the selected title is $change', async ({ listed, current }) => {
+    const { doc, go } = installLivePage(sidebar(NOTEBOOK) + history(...current), HOME);
+    wireRows(doc, go, [CHAT_A, CHAT_B, 'cccccccccccccccc']);
+    await expect(
+      geminiAdapter.openProjectConversation!(memberUrl(listed, 1), { pollMs: 0, timeoutMs: 30 }),
+    ).rejects.toThrow(new ExtractionError(ERR_GEMINI_NOTEBOOK_ROW_MISSING));
+    expect(location.pathname).toBe(HOME);
   });
 
   it('refuses to guess between same-titled rows once the listed position no longer matches', async () => {
@@ -319,8 +333,12 @@ describe('geminiAdapter.openProjectConversation', () => {
     for (const url of [
       `https://gemini.google.com/app/${CHAT_A}`,
       `https://gemini.google.com${HOME}`,
-      `https://gemini.google.com${HOME}#pv-row=x&pv-count=1&pv-title=First`,
-      `https://gemini.google.com${HOME}#pv-row=0&pv-title=First`,
+      `https://gemini.google.com${HOME}#pv-row=x&pv-count=1&pv-title=First&pv-title-count=1`,
+      `https://gemini.google.com${HOME}#pv-row=0&pv-title=First&pv-title-count=1`,
+      `https://gemini.google.com${HOME}#pv-row=0&pv-count=1&pv-title=First`,
+      `https://gemini.google.com${HOME}#pv-row=0&pv-count=1&pv-title=First&pv-title-count=x`,
+      `https://gemini.google.com${HOME}#pv-row=0&pv-count=1&pv-title=First&pv-title-count=0`,
+      `https://gemini.google.com${HOME}#pv-row=0&pv-count=1&pv-title=First&pv-title-count=2`,
     ]) {
       await expect(geminiAdapter.openProjectConversation!(url, { pollMs: 0, timeoutMs: 30 })).rejects.toThrow(
         new ExtractionError(ERR_GEMINI_OPEN_URL_MALFORMED),

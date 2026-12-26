@@ -650,6 +650,7 @@ function messageSignature(): string {
 const NOTEBOOK_ROW_PARAM = 'pv-row';
 const NOTEBOOK_TITLE_PARAM = 'pv-title';
 const NOTEBOOK_COUNT_PARAM = 'pv-count';
+const NOTEBOOK_TITLE_COUNT_PARAM = 'pv-title-count';
 const FALLBACK_TITLE = 'Gemini conversation';
 
 /** The notebook UUID of a `/notebook/<uuid>` path, or null for any other route. */
@@ -658,14 +659,15 @@ function notebookIdOf(pathname: string): string | null {
 }
 
 /**
- * A notebook member's position, the title it was listed under, its notebook, and how many rows the
- * notebook listed then — the count is what tells an unchanged list from a shifted one.
+ * Keep both counts from the listing. Renaming one of two same-titled chats changes the
+ * number of matches without changing the size of the notebook.
  */
 interface NotebookMember {
   notebookId: string;
   index: number;
   title: string;
   count: number;
+  titleCount: number;
 }
 
 /** Decode a synthetic member URL minted by `listProjectConversations`; null when it is not one. */
@@ -676,9 +678,14 @@ function parseNotebookMemberUrl(url: string, origin: string): NotebookMember | n
     const params = new URLSearchParams(parsed.hash.slice(1));
     const rawIndex = params.get(NOTEBOOK_ROW_PARAM) ?? '';
     const rawCount = params.get(NOTEBOOK_COUNT_PARAM) ?? '';
+    const rawTitleCount = params.get(NOTEBOOK_TITLE_COUNT_PARAM) ?? '';
     const title = params.get(NOTEBOOK_TITLE_PARAM);
-    if (!notebookId || !/^\d+$/.test(rawIndex) || !/^\d+$/.test(rawCount) || title === null) return null;
-    return { notebookId, index: Number(rawIndex), title, count: Number(rawCount) };
+    if (!notebookId || !title || ![rawIndex, rawCount, rawTitleCount].every((s) => /^\d+$/.test(s))) return null;
+    const index = Number(rawIndex);
+    const count = Number(rawCount);
+    const titleCount = Number(rawTitleCount);
+    if (!Number.isSafeInteger(count) || index >= count || titleCount < 1 || titleCount > count) return null;
+    return { notebookId, index, title, count, titleCount };
   } catch {
     return null;
   }
@@ -688,6 +695,7 @@ function notebookMemberUrl(origin: string, member: NotebookMember): string {
   const params = new URLSearchParams({
     [NOTEBOOK_ROW_PARAM]: String(member.index),
     [NOTEBOOK_COUNT_PARAM]: String(member.count),
+    [NOTEBOOK_TITLE_COUNT_PARAM]: String(member.titleCount),
     [NOTEBOOK_TITLE_PARAM]: member.title,
   });
   return `${origin}/notebook/${member.notebookId}#${params.toString()}`;
@@ -753,15 +761,17 @@ function listProjectConversations(root: ParentNode = document): SidebarConversat
     throw new ExtractionError(ERR_GEMINI_NOTEBOOK_HOME_LINK_MISSING);
   }
   const origin = documentOrigin(root);
+  const titleCounts = new Map<string, number>();
+  for (const { title } of rows) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
   return rows.map(({ title }, index) => ({
     id: `notebook:${notebookId}:${index}`,
     title,
-    url: notebookMemberUrl(origin, { notebookId, index, title, count: rows.length }),
+    url: notebookMemberUrl(origin, { notebookId, index, title, count: rows.length, titleCount: titleCounts.get(title)! }),
   }));
 }
 
 /**
- * The row to click for `member`. A title only ONE row shows is that row, wherever it moved. A
+ * Follow a moved title only if it was unique both when listed and now. A
  * title several rows share is told apart by position alone, so the position is trusted only while
  * the notebook still has the row count it was listed with: a chat added above shifts every row,
  * and the row now at the listed index may be the OTHER same-titled chat — which would export
@@ -771,9 +781,10 @@ function listProjectConversations(root: ParentNode = document): SidebarConversat
 function findNotebookRowButton(member: NotebookMember): HTMLElement | null {
   const rows = readNotebookRows(document);
   const sameTitle = rows.filter((row) => row.title === member.title);
+  if (sameTitle.length !== member.titleCount) return null;
   if (sameTitle.length === 1) return sameTitle[0].button;
   const atIndex = rows[member.index];
-  if (sameTitle.length > 1 && rows.length === member.count && atIndex?.title === member.title) return atIndex.button;
+  if (rows.length === member.count && atIndex?.title === member.title) return atIndex.button;
   return null;
 }
 
@@ -829,8 +840,8 @@ const CONVERSATION_ID_PATH = /^\/app\/[0-9a-f]{16}\/?$/;
 /**
  * Wait for the notebook home's member list to settle, then pick the member's row. Matching
  * before it settles is wrong, not just early: on every return the list sat at its newest 10 rows
- * for ~200 ms (2026-10-17), and a same-titled chat among those 10 would satisfy the unique-title
- * fallback for a member listed further down. Null when the settled list holds no unambiguous
+ * for ~200 ms (2026-10-17), so checking the title count then could reject a member listed
+ * further down. Null when the settled list holds no unambiguous
  * row for the member. A list that never settles times out loud.
  */
 async function waitForNotebookRow(member: NotebookMember, pollMs: number, timeoutMs: number): Promise<HTMLElement | null> {
