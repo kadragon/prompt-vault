@@ -80,17 +80,23 @@ const EMAIL = new RegExp(
 //   - North-American `(415) 555-0123`, `415-555-0123`: the area code starts 2–9, as
 //     NANP area codes do, which keeps `123-456-7890`-shaped ids out
 //   - Chinese mobile `138 0013 8000`, `138-0013-8000`: 3-4-4 after a `1[3-9]` prefix
+const INTERNATIONAL_PHONE = String.raw`\+\d{1,3}[-. ]?\d{1,4}(?:[-. ]?\d{3,4}){1,3}`;
+const DOMESTIC_PHONE = [
+  String.raw`0[1-9]\d?[-. ]\d{3,4}[-. ]?\d{4}`,
+  String.raw`\(0[1-9]\d?\) ?\d{3,4}[-. ]\d{4}`,
+  String.raw`\([2-9]\d{2}\) ?\d{3}[-. ]\d{4}`,
+  String.raw`[2-9]\d{2}[-. ]\d{3}[-. ]\d{4}`,
+  String.raw`1[3-9]\d[- ]\d{4}[- ]\d{4}`,
+].join('|');
+
+// Prefer ending before a complete domestic number. Otherwise the international
+// pattern can consume its area code, leaving the rest unmasked on the next scan.
+// Require at least seven digits before the space. With at least nine domestic
+// digits, the pair cannot be a single international number of up to 15 digits.
 const PHONE = new RegExp(
   String.raw`(?<![\d+]|\d\.)(?:` +
-    [
-      String.raw`\+\d{1,3}[-. ]?\d{1,4}(?:[-. ]?\d{3,4}){1,3}`,
-      String.raw`0[1-9]\d?[-. ]\d{3,4}[-. ]?\d{4}`,
-      String.raw`\(0[1-9]\d?\) ?\d{3,4}[-. ]\d{4}`,
-      String.raw`\([2-9]\d{2}\) ?\d{3}[-. ]\d{4}`,
-      String.raw`[2-9]\d{2}[-. ]\d{3}[-. ]\d{4}`,
-      String.raw`1[3-9]\d[- ]\d{4}[- ]\d{4}`,
-    ].join('|') +
-    String.raw`)(?!\d)`,
+    String.raw`${INTERNATIONAL_PHONE}(?<=(?:\d[-. ]?){6}\d)(?= (?:${DOMESTIC_PHONE})(?!\d))|` +
+    String.raw`${INTERNATIONAL_PHONE}|${DOMESTIC_PHONE})(?!\d)`,
   'g',
 );
 

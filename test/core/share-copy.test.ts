@@ -54,6 +54,7 @@ describe('findShareCandidates', () => {
     ['031-123-4567'],
     ['+82 10-1234-5678'],
     ['+1 415 555 2671'],
+    ['+49 151 234 567 8901'],
     ['+1-800-555-0199'],
     ['+442071838750'],
     ['010-12345678'],
@@ -70,6 +71,24 @@ describe('findShareCandidates', () => {
     expect(found).toEqual([
       { kind: 'phone', text: phone, messageIndex: 0, start: 5, end: 5 + phone.length },
     ]);
+  });
+
+  it.each([
+    ['+82 10-1234-5678', '010-1234-5678'],
+    ['+442071838750', '415 555 0123'],
+    ['+1234567', '02 123 4567'],
+    ['+1 415 555 2671', '138-0013-8000'],
+  ])('masks %s and the following %s independently', (international, domestic) => {
+    const review = prepareShareReview(single(`${international} ${domestic}`), NEUTRAL);
+    expect(review.groups.map((group) => group.text)).toEqual([international, domestic]);
+    const [first, second] = review.groups;
+    expect(review.preview(new Set(), []).copy.messages[0].content).toBe('[PHONE] [PHONE]');
+    expect(review.preview(new Set([first]), []).copy.messages[0].content).toBe(`${international} [PHONE]`);
+    expect(review.preview(new Set([second]), []).copy.messages[0].content).toBe(`[PHONE] ${domestic}`);
+  });
+
+  it('does not split an international number when the following year completes a domestic pattern', () => {
+    expect(texts('+44 207 183 8750 2026-10-27')).toEqual(['+44 207 183 8750 2026']);
   });
 
   it.each([
