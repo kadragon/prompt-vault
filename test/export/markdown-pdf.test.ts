@@ -419,11 +419,10 @@ describe('block formatting', () => {
     expect(body[1]).toEqual([{ text: 'x | y' }]);
   });
 
-  // `escapeMarkdownText` leaves a non-flanking `_` alone, so an underscore-only line
-  // arrives here unescaped. Treating it as a rule replaced the text with a line.
   it('keeps a literal underscore-only line as text, not a rule', () => {
     const markdown = md('<p>___</p>');
-    expect(markdown).toBe('___');
+    expect(markdown).toBe('\\___');
+    expect(render('___')).toEqual([{ text: '___', margin: [0, 2, 0, 2] }]);
     expect(render(markdown)).toEqual([{ text: '___', margin: [0, 2, 0, 2] }]);
   });
 

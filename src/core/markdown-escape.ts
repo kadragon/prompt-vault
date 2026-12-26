@@ -133,6 +133,8 @@ export function escapeMarkdownText(
     // pass now begins with `\`, so these regexes cannot double-escape it.
     // Three or more tildes can open a fence even without adjacent text.
     out = out.replace(/^(\s*)([#>\-*+]|~{3})/, '$1\\$2');
+    // Three or more underscores alone form a thematic break, even with gaps.
+    if (/^[ \t]*(?:_[ \t]*){3,}$/.test(out)) out = out.replace('_', '\\_');
     // Ordered-list marker: digits + `.`/`)` only form a list when followed by a
     // space or end-of-run — otherwise it is a decimal (`1.23`), not a marker.
     out = out.replace(/^(\s*)(\d+)([.)])(?=\s|$)/, '$1$2\\$3');
@@ -181,9 +183,21 @@ function escapeBlockLine(line: string): string {
   return INDENTED_CODE.test(escaped) ? escaped.replace(INDENTED_CODE, '\u00a0   ') : escaped;
 }
 
+// A literal tag can start a raw HTML block that consumes every following turn.
+// Match the tag name boundary so angle autolinks (<https:...>, <a@...>) stay intact.
+const HTML_TAG_START = /^<\/?[a-z][a-z0-9-]*(?=\s|\/?>|$)/i;
+
+// GFM absorbs the added backslash into a bare URL (as %5C) and still reads
+// the tag. Keep the original spelling there. Scan only the adjoining token.
+function followsBareUrl(text: string, at: number): boolean {
+  let start = at;
+  while (start > 0 && !/[\s<>]/.test(text[start - 1])) start--;
+  return /\b(?:(?:https?|ftp):\/\/|www\.)/i.test(text.slice(start, at));
+}
+
 // Single left-to-right scan over the ORIGINAL text so the backslashes we add
 // never perturb the neighbor lookups used for flanking classification. Escapes
-// `\`, `` ` ``, `[`, `]`, `|` and the `<` of `<!` unconditionally and `*`/`_`/`~` runs when flanking.
+// `\`, `` ` ``, `[`, `]`, `|`, HTML openers and flanking `*`/`_`/`~` runs.
 // Backslash is handled by the same branch, so it is always escaped as it is
 // read — no separate char is ever escaped ahead of its own backslash.
 function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
@@ -197,7 +211,8 @@ function escapeInline(text: string, prevChar = ' ', nextChar = ' '): string {
       ch === '[' ||
       ch === ']' ||
       ch === '|' ||
-      (ch === '<' && (text[i + 1] ?? nextChar) === '!')
+      (ch === '<' && ((text[i + 1] ?? nextChar) === '!' ||
+        (HTML_TAG_START.test(text.slice(i)) && !followsBareUrl(text, i))))
     ) {
       out += `\\${ch}`;
       i++;
