@@ -503,6 +503,7 @@ async function revealFromProjectHome(
 /** The currently-rendered project conversation link for `convId`, or null. */
 function findProjectConversationAnchor(convId: string): HTMLAnchorElement | null {
   for (const anchor of activePage(document).querySelectorAll<HTMLAnchorElement>(selectors.projectConversationLink)) {
+    if (anchor.closest(selectors.message)) continue;
     const href = anchor.getAttribute('href');
     if (href && conversationIdFromPath(new URL(href, location.origin).pathname) === convId) return anchor;
   }
@@ -557,6 +558,7 @@ function projectIdFromPath(pathname: string): string {
 /** The back-to-project link for `projectId`, or null. Falls back to null (never a wrong project). */
 function findProjectBackLink(projectId: string): HTMLAnchorElement | null {
   for (const anchor of activePage(document).querySelectorAll<HTMLAnchorElement>(selectors.projectBackLink)) {
+    if (anchor.closest(selectors.message)) continue;
     const href = anchor.getAttribute('href');
     if (href && projectIdFromPath(new URL(href, location.origin).pathname) === projectId) return anchor;
   }
