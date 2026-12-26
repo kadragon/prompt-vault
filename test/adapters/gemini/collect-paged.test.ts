@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Window } from 'happy-dom';
-import { collectPagedExchanges } from '../../../src/adapters/gemini';
+import { ERR_CONVERSATION_CHANGED } from '../../../src/strings';
+import { collectPagedExchanges, extract } from '../../../src/adapters/gemini';
 import { ExtractionError } from '../../../src/core/errors';
 
 // Model Gemini's LAZY PAGING, the shape live measurement found on 2026-07-25
@@ -180,6 +181,46 @@ function makePagedDoc({
 }
 
 const fast = { stepDelayMs: 0 };
+
+describe('Gemini navigation during extraction', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function livePage(clientHeight = 836) {
+    const page = makePagedDoc({ total: 3, clientHeight });
+    const view = page.doc.defaultView as unknown as Window;
+    view.happyDOM.setURL('https://gemini.google.com/app/aaaaaaaaaaaaaaaa');
+    vi.stubGlobal('document', page.doc);
+    return { ...page, history: view.history };
+  }
+
+  it('stops before another scroll or restoration when a same-size chat replaces the original', async () => {
+    const { container, history, scrollWrites } = livePage();
+    const reading = extract(document, fast);
+    const writes = scrollWrites();
+    expect(writes).toBeGreaterThan(0);
+    history.pushState(null, '', '/app/bbbbbbbbbbbbbbbb');
+    container.innerHTML = container.innerHTML.replaceAll('q ', 'other ');
+
+    await expect(reading).rejects.toThrow(ERR_CONVERSATION_CHANGED);
+    expect(scrollWrites()).toBe(writes);
+  });
+
+  it('rejects navigation between a one-shot read and collecting its metadata', async () => {
+    const { history } = livePage(0);
+    const reading = extract(document, fast);
+    history.pushState(null, '', '/app');
+    await expect(reading).rejects.toThrow(ERR_CONVERSATION_CHANGED);
+  });
+
+  it('keeps reading and restores the position on a same-chat URL update', async () => {
+    const { container, history } = livePage();
+    const start = container.scrollTop;
+    const reading = extract(document, fast);
+    history.pushState(null, '', '/app/aaaaaaaaaaaaaaaa/?view=chat#reply');
+    expect((await reading).messages).toHaveLength(6);
+    expect(container.scrollTop).toBe(start);
+  });
+});
 
 describe('collectPagedExchanges — lazily paged exchange list', () => {
   it('loads every withheld exchange, though only a page of them exists in the DOM at first', async () => {
