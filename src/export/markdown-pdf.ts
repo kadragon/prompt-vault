@@ -23,7 +23,7 @@
 // last, on prose runs only (code bodies and hrefs are never escaped upstream).
 
 import type { Content, TableCell } from 'pdfmake/interfaces';
-import { splitEmphasisGuards } from '../core/markdown-escape';
+import { EMPHASIS_GUARD } from '../core/markdown-escape';
 
 /** Inline styling accumulated by nesting (`**[a *b* ](url)**`). */
 interface Marks {
@@ -44,9 +44,8 @@ interface Marks {
  * Empty/whitespace-only blocks are dropped rather than emitted as blank nodes.
  */
 export function renderMarkdown(body: string): Content[] {
-  // `matchEmphasis` pairs delimiters without CommonMark's punctuation rule, so the guards
-  // that rule calls for would only print here.
-  return renderBlocks(splitEmphasisGuards(body).text.split('\n'));
+  // Keep guards between star runs until the inline parser has paired the delimiters.
+  return renderBlocks(body.split('\n'));
 }
 
 // ---------------------------------------------------------------- block layer
@@ -509,6 +508,18 @@ function renderRuns(text: string, marks: Marks): InlineResult {
       }
     }
 
+    // Only a comment beside a delimiter is a guard. Escapes and code consume
+    // literal comments before this scan reaches their opening angle bracket.
+    if (
+      ch === '<' &&
+      text.startsWith(EMPHASIS_GUARD, i) &&
+      (text[i - 1] === '*' || text[i + EMPHASIS_GUARD.length] === '*')
+    ) {
+      changed = true;
+      i += EMPHASIS_GUARD.length;
+      continue;
+    }
+
     if (ch === '*') {
       const emphasis = matchEmphasis(text, i);
       if (emphasis) {
@@ -571,8 +582,8 @@ interface Emphasis {
  * so refusing to pair across it left `**` on the page. Blank lines end the
  * paragraph upstream of here, so this cannot pair across blocks.
  *
- * Flanking is approximated the way the emitted grammar needs it: the body may not
- * start or end with whitespace, which is what keeps prose like `2 * 3 * 4` literal.
+ * Whitespace inside an edge keeps prose like `2 * 3 * 4` literal. Punctuation
+ * distinguishes an inner opener from a shorter closer in a shared span.
  */
 function matchEmphasis(text: string, at: number): Emphasis | null {
   let run = 0;
@@ -584,19 +595,9 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
   const bodyStart = at + width;
   if (bodyStart >= text.length || /\s/.test(text[bodyStart])) return null;
 
-  // Walk to the closer. A run of asterisks closes this span when the character
-  // before it is not whitespace (CommonMark's right-flanking test) and the run is at
-  // least as wide as the opener — consuming only `width` of it, which is what splits
-  // the merged run two adjacent elements produce (`<strong>a</strong><em>b</em>` →
-  // `**a***b*`: the three asterisks close the strong and open the em).
-  //
-  // A run that cannot close here is an inner opener, so the scan skips the span it
-  // opens WHOLE rather than stepping over the delimiter alone. That is what keeps
-  // `*a **b** c*` (an `<em>` wrapping a `<strong>`) nesting: the `**` after `b` is a
-  // legal closer by width, and without the skip the italic would end there. Searching
-  // for an exact-width closer instead is not a substitute — it reaches past the
-  // adjacent case into a LATER run of the same width (`**a***b* **c**` swallowed
-  // everything up to the closer of `**c**`).
+  // A guard separates adjacent spans of the same style. Only mixed styles
+  // share a closer and opener (`**a***b*`), so a double star inside italics
+  // opens bold, even after punctuation. Skip nested spans as a unit.
   let i = bodyStart;
   while (i < text.length) {
     if (text[i] === '\\') {
@@ -618,16 +619,12 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
     }
     let closing = 0;
     while (text[i + closing] === '*') closing++;
-    // After the initial bold span ends, another ** can open bold inside
-    // the same italics, as in ***Note** (**b**) c*. Keep that pair together.
-    if (run === 3 && width === 1 && closing === 2) {
-      const bold = matchEmphasis(text, i);
-      if (bold) {
-        i = bold.end;
-        continue;
-      }
-    }
-    if (closing >= width && !/\s/.test(text[i - 1])) {
+    // A right-flanking run can close here. In `***a(**b**)c***` the first
+    // ** follows punctuation and precedes a letter, so it can only open.
+    const before = text[i - 1];
+    const after = text[i + closing] ?? ' ';
+    const canClose = !/\s/.test(before) && (!/[\p{P}\p{S}]/u.test(before) || /[\s\p{P}\p{S}]/u.test(after));
+    if (canClose && (closing === width || closing >= 3)) {
       const body = text.slice(at + width, i);
       // A body of nothing but asterisks is not emphasis, it is an ASCII divider the
       // page showed (`**********`, which the escaper protects only at its first
@@ -635,20 +632,14 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
       if (!/[^*]/.test(body)) return null;
       return { body, end: i + width, marks: EMPHASIS_MARKS[width] };
     }
-    const nested = matchEmphasis(text, i);
-    // Prefer a complete nested span, e.g. the bold word in ***a(**b**)c***.
-    // Otherwise a shorter closer in ***first* rest** or ***first** rest*
-    // ends only the inner span. Keep that pair in the body for renderRuns.
-    if (run === 3 && width === 3 && !/\s/.test(text[i - 1])) {
-      // In ***x**y***z**, reading **y** as nested leaves just one star
-      // for a triple opener. The run after y closes italics and opens bold.
-      const partialCloser = nested && text[nested.end] === '*' && !text.startsWith('***', nested.end);
-      if (!nested || partialCloser) {
-        width -= closing;
-        i += closing;
-        continue;
-      }
+    // A shorter closer ends just the inner style of a shared opener.
+    // Keep its pair in the body instead of searching into the next sibling.
+    if (canClose && width === 3) {
+      width -= closing;
+      i += closing;
+      continue;
     }
+    const nested = matchEmphasis(text, i);
     i = nested ? nested.end : i + closing;
   }
   return null;
