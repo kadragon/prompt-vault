@@ -640,9 +640,10 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
     // Otherwise a shorter closer in ***first* rest** or ***first** rest*
     // ends only the inner span. Keep that pair in the body for renderRuns.
     if (run === 3 && width === 3 && !/\s/.test(text[i - 1])) {
-      // In ***first*rest**, the apparent *rest* takes half the ** closer.
-      const halfCloser = nested && closing === 1 && text[nested.end] === '*' && text[nested.end + 1] !== '*';
-      if (!nested || halfCloser) {
+      // In ***x**y***z**, reading **y** as nested leaves just one star
+      // for a triple opener. The run after y closes italics and opens bold.
+      const partialCloser = nested && text[nested.end] === '*' && !text.startsWith('***', nested.end);
+      if (!nested || partialCloser) {
         width -= closing;
         i += closing;
         continue;

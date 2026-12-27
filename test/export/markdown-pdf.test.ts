@@ -222,6 +222,17 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it.each([
+    ['<em><strong>x</strong>y</em><strong>z</strong>', { italics: true }, { bold: true }],
+    ['<strong><em>x</em>y</strong><em>z</em>', { bold: true }, { italics: true }],
+  ])('ends the outer span before its adjacent sibling in %s', (html, outer, sibling) => {
+    expect(runs(md(`<p>${html}</p>`))).toEqual([
+      { text: 'x', bold: true, italics: true },
+      { text: 'y', ...outer },
+      { text: 'z', ...sibling },
+    ]);
+  });
+
   it('renders a ***both*** run as bold and italic, with no stray asterisk', () => {
     const markdown = md('<p><strong><em>x</em></strong></p>');
     expect(markdown).toBe('***x***');
