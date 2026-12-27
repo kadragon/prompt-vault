@@ -341,19 +341,24 @@ describe('geminiAdapter.openConversation', () => {
   });
 
   it.each([
-    { response: 'streaming', mixed: true, earlier: false },
-    { response: 'streaming', mixed: false, earlier: false },
-    { response: 'missing', mixed: false, earlier: false },
-    { response: 'empty', mixed: false, earlier: false },
-    { response: 'streaming', mixed: false, earlier: true },
+    { response: 'streaming', mixed: true, earlier: 'none' },
+    { response: 'streaming', mixed: false, earlier: 'none' },
+    { response: 'missing', mixed: false, earlier: 'none' },
+    { response: 'empty', mixed: false, earlier: 'none' },
+    { response: 'streaming', mixed: false, earlier: 'sources removed' },
+    { response: 'streaming', mixed: false, earlier: 'answer removed' },
   ] as const)('waits for a remounted outgoing answer (target already present: $mixed, $response, history: $earlier)', async (view) => {
     const { response, mixed, earlier } = view;
     vi.useFakeTimers();
     try {
-      const outgoing = (answer: string, sources: string) => {
-        const history = '<div class="conversation-container" id="c_first"><user-query>first</user-query>' +
-          '<model-response><div class="markdown"><p>settled</p></div>' + sources + '</model-response></div>';
-        return (earlier ? history : '') +
+      const outgoing = (answer: string, beforeClick: boolean) => {
+        const sources = beforeClick ? '<sources-list>sources</sources-list>' : '';
+        const reply = beforeClick || earlier !== 'answer removed'
+          ? `<model-response><div class="markdown"><p>settled</p></div>${sources}</model-response>`
+          : '';
+        const history = earlier === 'none' ? '' :
+          `<div class="conversation-container" id="c_first"><user-query>first</user-query>${reply}</div>`;
+        return history +
           '<div class="conversation-container" id="c_old"><user-query>outgoing</user-query>' + answer + '</div>';
       };
       const initial = {
@@ -361,7 +366,7 @@ describe('geminiAdapter.openConversation', () => {
         missing: '',
         empty: '<model-response></model-response>',
       };
-      const before = outgoing(initial[response], '<sources-list>sources</sources-list>');
+      const before = outgoing(initial[response], true);
       const { doc, state } = installLivePage(
         `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${before}</body>`,
         `/app/${OTHER}`,
@@ -369,7 +374,7 @@ describe('geminiAdapter.openConversation', () => {
       doc.querySelector('a')!.addEventListener('click', () => {
         setPathname(state, `/app/${TARGET}`);
         const completed = '<model-response><div class="markdown" aria-busy="false"><p>old answer completed</p></div></model-response>';
-        doc.body.innerHTML = outgoing(completed, '') + (mixed ? exchange('target', 'c_new') : '');
+        doc.body.innerHTML = outgoing(completed, false) + (mixed ? exchange('target', 'c_new') : '');
         setTimeout(() => { doc.body.innerHTML = exchange('target', 'c_new'); }, 4200);
       });
 
