@@ -317,8 +317,13 @@ function requireSidebar(root: ParentNode = document): Element {
  * table it is; deciding it there needs only the absence of any conversation link.
  */
 function resolveProjectTable(root: ParentNode = document): Element | null {
-  const tables = Array.from(root.querySelectorAll(selectors.projectTable));
-  return tables.find((table) => table.querySelector(selectors.projectConversationLink)) ?? tables[0] ?? null;
+  return resolveListTable(root, selectors.projectTable, selectors.projectConversationLink);
+}
+
+function resolveListTable(root: ParentNode, tableSelector: string, linkSelector: string): Element | null {
+  // history.back() can restore the list URL before the previous answer disappears.
+  const tables = Array.from(root.querySelectorAll(tableSelector)).filter((table) => !table.closest(selectors.turn));
+  return tables.find((table) => table.querySelector(linkSelector)) ?? tables[0] ?? null;
 }
 
 /**
@@ -498,8 +503,9 @@ async function openFromList(
   // Taken only now: finding the link can take seconds, and a chat that changed meanwhile would
   // look like the target having replaced it.
   const outgoing = renderedTurns();
+  const settledBeforeClick = streamState(document) === 'settled';
   anchor.click();
-  if (await waitForOpenedConversation(target.id, outgoing, pollMs, timeoutMs)) return;
+  if (await waitForOpenedConversation(target.id, outgoing, settledBeforeClick, pollMs, timeoutMs)) return;
   throw new ExtractionError(list.timedOut);
 }
 
@@ -549,6 +555,7 @@ function renderedTurns() {
 async function waitForOpenedConversation(
   id: string,
   outgoing: ReturnType<typeof renderedTurns>,
+  settledBeforeClick: boolean,
   pollMs: number,
   timeoutMs: number,
 ): Promise<boolean> {
@@ -560,15 +567,20 @@ async function waitForOpenedConversation(
     await delay(pollMs);
     const turns = sameConversationPath(location.pathname, `/chat/${id}`) ? renderedTurns() : [];
     const changed = turns.filter(({ node, text }) => before.get(node) !== text);
-    if (changed.length && changed.length === turns.length) return true;
     const answersReplaced = turns.every(({ node, text }) => {
       const old = before.get(node);
       return roleOf(node) === 'user' || old === undefined || (text !== old && !(old && text?.startsWith(old)));
     });
+    const allChanged = changed.length > 0 && changed.length === turns.length;
+    if (allChanged && answersReplaced) return true;
+    // A different prompt can get a longer answer with the same opening.
+    // Require a settled answer on both sides of the click and a stable view.
+    const settledReplacement = allChanged && settledBeforeClick &&
+      turns.some(({ node }) => roleOf(node) === 'user') && streamState(document) === 'settled';
     const same = turns.length === previous.length && turns.every(
       ({ node, text }, i) => node === previous[i].node && text === previous[i].text,
     );
-    stable = changed.length && answersReplaced && same ? stable + 1 : 0;
+    stable = changed.length && (answersReplaced || settledReplacement) && same ? stable + 1 : 0;
     if (stable >= OPEN_SETTLE_ROUNDS) return true;
     previous = turns;
   }
@@ -679,7 +691,7 @@ async function returnToProjectHome(homeUrl: string | null, pollMs: number, timeo
   }
   const homePath = new URL(homeUrl, location.origin).pathname;
   const result = await rewindToList(
-    () => currentPageUrlPath() === homePath,
+    () => sameConversationPath(currentPageUrlPath(), homePath),
     () => resolveProjectTable(document) !== null,
     pollMs,
     timeoutMs,
@@ -692,9 +704,9 @@ async function returnToProjectHome(homeUrl: string | null, pollMs: number, timeo
 async function openProjectHome(homeUrl: string, opts: OpenConversationOptions = {}): Promise<void> {
   const { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS } = opts;
   const targetPath = new URL(homeUrl, location.origin).pathname;
-  if (location.pathname === targetPath && resolveProjectTable(document)) return;
+  if (sameConversationPath(location.pathname, targetPath) && resolveProjectTable(document)) return;
   await returnToProjectHome(homeUrl, pollMs, timeoutMs);
-  if (location.pathname !== targetPath) {
+  if (!sameConversationPath(location.pathname, targetPath)) {
     throw new ExtractionError(ERR_CLAUDE_PROJECT_HOME_MISMATCH);
   }
 }
@@ -720,8 +732,7 @@ async function openProjectHome(homeUrl: string, opts: OpenConversationOptions = 
  * visible failure instead of an empty one.
  */
 function resolveRecentsTable(root: ParentNode = document): Element | null {
-  const tables = Array.from(root.querySelectorAll(selectors.recentsTable));
-  return tables.find((table) => table.querySelector(selectors.recentsConversationLink)) ?? tables[0] ?? null;
+  return resolveListTable(root, selectors.recentsTable, selectors.recentsConversationLink);
 }
 
 /**
@@ -1848,6 +1859,7 @@ function readTurn(el: Element): string {
  */
 function readUserContent(el: Element): string {
   const blocks: string[] = [];
+  let followsList = false;
   for (const child of Array.from(el.children)) {
     const tag = child.tagName.toLowerCase();
     // `blockToMarkdown`, not `htmlToMarkdown`: the list IS the block here, and treating it
@@ -1855,11 +1867,22 @@ function readUserContent(el: Element): string {
     // A non-list block is read as literal text, so it is escaped at the source: the
     // `Message.content` contract is Markdown, and a paragraph the user typed as
     // `- item` must not become a real bullet in the export.
-    const text =
-      tag === 'ul' || tag === 'ol'
-        ? blockToMarkdown(child)
-        : escapeMarkdownBlock((child.textContent ?? '').trim());
-    if (text.trim()) blocks.push(text.trim());
+    if (tag === 'ul' || tag === 'ol') {
+      const list = blockToMarkdown(child).trim();
+      if (list) {
+        blocks.push(list);
+        followsList = true;
+      }
+      continue;
+    }
+    // Only the first paragraph starts the prompt. Later indentation is content.
+    const text = (child.textContent ?? '').trimEnd();
+    if (!text) continue;
+    const escaped = escapeMarkdownBlock(blocks.length ? text : text.trimStart());
+    // Two or three spaces can continue the last bullet across a blank line.
+    // Four columns are already protected by escapeMarkdownBlock.
+    blocks.push(followsList ? escaped.replace(/^ (?= )/, '\u00a0') : escaped);
+    followsList = false;
   }
   if (blocks.length > 0) return blocks.join('\n\n');
   // No block children (or all empty): fall back to the container's own text so a markup

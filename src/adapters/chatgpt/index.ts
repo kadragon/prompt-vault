@@ -384,8 +384,7 @@ async function clickAndWaitForConversation(
   timeoutMessage: string,
   { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS }: OpenConversationOptions,
 ): Promise<void> {
-  const before = renderedMessageIds();
-  const outgoing = new Set(before);
+  const outgoing = new Set(renderedMessageIds().flat());
   anchor.click();
 
   const deadline = Date.now() + timeoutMs;
@@ -393,10 +392,11 @@ async function clickAndWaitForConversation(
     await delay(pollMs);
     if (!onTargetRoute()) continue;
     const current = renderedMessageIds();
-    if (current.length === before.length && current[0] === before[0]) continue;
     // Virtualization can drop outgoing turns, changing both the count and the first
     // ID. Wait for evidence of a new message before extracting under the target URL.
-    if (current.some((id) => id !== null && !outgoing.has(id))) return;
+    // A tool step can append a new final ID to the outgoing answer. Require
+    // a whole message unit whose IDs are independent of the previous view.
+    if (current.some((ids) => ids.length > 0 && ids.every((id) => !outgoing.has(id)))) return;
   }
   throw new ExtractionError(timeoutMessage);
 }
@@ -577,8 +577,8 @@ function hasRenderedMessages(): boolean {
   return activePage(document).querySelector(selectors.message) !== null;
 }
 
-function renderedMessageIds(): (string | null)[] {
-  return Array.from(activePage(document).querySelectorAll(selectors.message), messageId);
+function renderedMessageIds(): string[][] {
+  return Array.from(activePage(document).querySelectorAll(selectors.message), messageIds);
 }
 
 export async function extract(root: ParentNode = document, options: AutoScrollOptions = {}): Promise<Conversation> {
@@ -649,13 +649,16 @@ function messageRole(el: Element): Role | null {
 }
 
 /**
- * A message unit's provider id: the LAST of its whitespace-separated ids. An assistant
+ * A message unit lists whitespace-separated IDs, with its provider ID last. An assistant
  * reply that spans tool steps lists every step, the reply itself last; a plain reply lists
  * its one id twice; a user unit lists one.
  */
+function messageIds(el: Element): string[] {
+  return (el.getAttribute(selectors.messageIdAttr) ?? '').trim().split(/\s+/).filter(Boolean);
+}
+
 function messageId(el: Element): string | null {
-  const ids = (el.getAttribute(selectors.messageIdAttr) ?? '').trim().split(/\s+/).filter(Boolean);
-  return ids.length > 0 ? ids[ids.length - 1] : null;
+  return messageIds(el).at(-1) ?? null;
 }
 
 /**

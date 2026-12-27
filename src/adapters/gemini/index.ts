@@ -541,9 +541,9 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
     throw new ExtractionError(ERR_GEMINI_OPEN_LINK_MISSING);
   }
 
-  const beforeSignature = messageSignature();
+  const outgoing = renderedExchanges();
   anchor.click();
-  if (await waitForOpenedConversation(isTargetRoute, beforeSignature, pollMs, timeoutMs)) return;
+  if (await waitForOpenedConversation(isTargetRoute, outgoing, pollMs, timeoutMs)) return;
   throw new ExtractionError(ERR_GEMINI_OPEN_TIMED_OUT);
 }
 
@@ -558,31 +558,45 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
  */
 async function waitForOpenedConversation(
   isTargetRoute: (pathname: string) => boolean,
-  beforeSignature: string,
+  outgoing: ReturnType<typeof renderedExchanges>,
   pollMs: number,
   timeoutMs: number,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
+  const oldNodes = new Map(outgoing.map(({ node, id }) => [node, id]));
+  const oldIds = new Set(oldNodes.values());
+  const oldContent = new Set(outgoing.map(({ signature }) => signature));
   let previous: string | null = null;
   let stable = 0;
   while (Date.now() < deadline) {
     await delay(pollMs);
-    if (!isTargetRoute(location.pathname) || !hasRenderedMessages()) {
+    const current = isTargetRoute(location.pathname) ? renderedExchanges() : [];
+    // A partial teardown can stay still for several polls. Require new content and
+    // wait for the old containers to leave, even if target rows already coexist.
+    // A remounted exchange can finish streaming during the switch. Its ID
+    // survives even when both the text and the node change. A full same-ID
+    // replacement can still be recognized by changed text in a middle turn.
+    const sameIds = current.length === outgoing.length && current.every(({ id }, i) => id === outgoing[i].id);
+    const mixed = !sameIds && current.some(({ id, signature }) => id ? oldIds.has(id) : oldContent.has(signature));
+    if (mixed || current.every(({ signature }) => oldContent.has(signature)) ||
+        current.some(({ node, id }) => oldNodes.get(node) === id)) {
       previous = null;
       stable = 0;
       continue;
     }
-    const signature = messageSignature();
+    const signature = current.map((exchange) => exchange.signature).join('\n');
     stable = signature === previous ? stable + 1 : 0;
     previous = signature;
-    if (signature !== beforeSignature && stable >= OPEN_RENDER_SETTLE_ROUNDS) return true;
+    if (stable >= OPEN_RENDER_SETTLE_ROUNDS) return true;
   }
   return false;
 }
 
-/** The exchange containers currently in the document, as object references. */
-function renderedExchanges(): Element[] {
-  return Array.from(document.querySelectorAll(selectors.exchange));
+/** Snapshot the exchange IDs and text before the router can mutate the nodes. */
+function renderedExchanges() {
+  return Array.from(document.querySelectorAll(selectors.exchange), (node) => ({
+    node, id: node.id, signature: JSON.stringify([node.id, node.textContent]),
+  }));
 }
 
 /**
@@ -630,11 +644,6 @@ function findSidebarAnchor(id: string): HTMLElement | null {
 
 function hasRenderedMessages(): boolean {
   return document.querySelector(selectors.exchange) !== null;
-}
-
-/** Fingerprint every exchange's ID and complete text; structured encoding avoids delimiter collisions. */
-function messageSignature(): string {
-  return JSON.stringify(renderedExchanges().map((exchange) => [exchange.getAttribute('id') ?? '', exchange.textContent ?? '']));
 }
 
 // --- Notebook (project) bulk track -----------------------------------------------------------
@@ -806,9 +815,18 @@ async function openProjectConversation(url: string, opts: OpenConversationOption
     throw new ExtractionError(ERR_GEMINI_NOTEBOOK_ROW_MISSING);
   }
 
-  const beforeSignature = messageSignature();
+  const outgoing = renderedExchanges();
   button.click();
-  if (!(await waitForOpenedConversation((pathname) => CONVERSATION_ID_PATH.test(pathname), beforeSignature, pollMs, timeoutMs))) {
+  // The row exposes no chat ID. Once the click reveals one, a matching title
+  // on a different route cannot establish that it is the selected member.
+  let openedPath = CONVERSATION_ID_PATH.test(location.pathname) ? location.pathname : undefined;
+  const onMemberRoute = (path: string): boolean => {
+    if (openedPath && !sameConversationPath(path, openedPath)) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
+    if (!CONVERSATION_ID_PATH.test(path)) return false;
+    openedPath ??= path;
+    return true;
+  };
+  if (!(await waitForOpenedConversation(onMemberRoute, outgoing, pollMs, timeoutMs))) {
     throw new ExtractionError(ERR_GEMINI_OPEN_TIMED_OUT);
   }
   await assertOpenedMember(member, pollMs, timeoutMs);
@@ -825,10 +843,12 @@ async function assertOpenedMember(member: NotebookMember, pollMs: number, timeou
   if (!member.title) return;
   const deadline = Date.now() + timeoutMs;
   // Require the suffix so a bare loading title cannot confirm a chat named "Google Gemini".
+  const path = location.pathname;
   const expected = `${member.title}${TITLE_SUFFIX}`;
   while ((document.title ?? '').split(LRM).join('').trim() !== expected) {
     if (Date.now() >= deadline) throw new ExtractionError(ERR_GEMINI_NOTEBOOK_OPEN_MISMATCH);
     await delay(pollMs);
+    if (!sameConversationPath(location.pathname, path)) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
   }
 }
 

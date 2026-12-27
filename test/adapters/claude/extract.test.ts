@@ -58,6 +58,27 @@ describe('claudeAdapter.extract', () => {
     );
   });
 
+  it('preserves indentation at the start of later prompt paragraphs', async () => {
+    const doc = docFrom(
+      '<body><div data-index="0"><div data-testid="user-message">' +
+        '<p class="whitespace-pre-wrap">config:</p><p class="whitespace-pre-wrap">  nested:</p>' +
+        '<p class="whitespace-pre-wrap">    value: 1</p></div></div></body>',
+    );
+
+    const [prompt] = (await claudeAdapter.extract(doc)).messages;
+    expect(prompt.content).toBe('config:\n\n  nested:\n\n\u00a0   value: 1');
+  });
+
+  it('keeps an indented paragraph outside the preceding list', async () => {
+    const doc = docFrom(
+      '<body><div data-index="0"><div data-testid="user-message">' +
+        '<ul><li>alpha</li><li>beta</li></ul><p class="whitespace-pre-wrap">  after the list</p></div></div></body>',
+    );
+
+    const [prompt] = (await claudeAdapter.extract(doc)).messages;
+    expect(prompt.content).toBe('- alpha\n- beta\n\n\u00a0 after the list');
+  });
+
   it('preserves list markers in a user turn', async () => {
     const convo = await claudeAdapter.extract(loadFixture('short.html'));
     expect(convo.messages[2].content).toBe('A follow-up with a list:\n\n- alpha\n- beta');

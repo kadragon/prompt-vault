@@ -15,7 +15,7 @@ vi.mock('../../src/content/bootstrap', () => ({
 
 type ChangeListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 
-function bootPage(): { window: Window; doc: Document; changeListeners: ChangeListener[] } {
+function bootPage(localGet = () => Promise.resolve({})): { window: Window; doc: Document; changeListeners: ChangeListener[] } {
   const window = new Window({ url: 'https://chatgpt.com/c/abc-123' });
   window.document.write('<body><main>page</main></body>');
   const doc = window.document as unknown as Document;
@@ -30,7 +30,7 @@ function bootPage(): { window: Window; doc: Document; changeListeners: ChangeLis
     ...g.chrome,
     storage: {
       sync: area,
-      local: area,
+      local: { ...area, get: localGet },
       onChanged: { addListener: (l: ChangeListener) => changeListeners.push(l), removeListener: vi.fn() },
     },
   });
@@ -56,6 +56,22 @@ describe('content entry point', () => {
     window.dispatchEvent(new window.Event('popstate'));
 
     expect(tick).toHaveBeenCalledTimes(afterLoad + 1);
+  });
+
+  it('keeps a dismissal received while the initial storage read is pending', async () => {
+    let finishRead!: (value: { coachMarkDismissed: boolean }) => void;
+    const read = new Promise<{ coachMarkDismissed: boolean }>((resolve) => { finishRead = resolve; });
+    const { doc, changeListeners } = bootPage(() => read);
+    const toolbar = doc.createElement('div');
+    toolbar.id = CONTAINER_ID;
+    doc.body.appendChild(toolbar);
+    await runEntry();
+
+    for (const listener of changeListeners) listener({ coachMarkDismissed: { newValue: true } }, 'local');
+    finishRead({ coachMarkDismissed: false });
+    await read;
+    await Promise.resolve();
+    expect(isCoachMarkVisible(doc)).toBe(false);
   });
 
   it('drops this tab’s coach mark when another tab persists the dismissal', async () => {

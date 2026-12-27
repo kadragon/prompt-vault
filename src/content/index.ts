@@ -39,21 +39,23 @@ loadSettings()
   })
   .catch(() => undefined);
 
-// Arm the first-run coach mark if it has never been dismissed; the next tick with a mounted
-// toolbar shows it. Independent of the settings read above so neither failure affects the other.
-isCoachMarkDismissed()
-  .then((dismissed) => {
-    if (dismissed) return;
-    armCoachMark();
-    syncCoachMark(document);
-  })
-  .catch(() => undefined);
-
 // Every supported tab runs its own copy of this script and reads the flag independently, so two
 // tabs opened before either card is dismissed each show one. Dismissing in either tab persists the
 // flag, which is what this listener picks up: drop this tab's card and disarm it, so the user
 // answers the tip once rather than once per open tab.
+let dismissalReceived = false;
 subscribeCoachMarkDismissed(() => {
+  dismissalReceived = true;
   disarmCoachMark();
   removeCoachMark(document);
 });
+
+// Arm the first-run coach mark if it has never been dismissed; the next tick with a mounted
+// toolbar shows it. Independent of the settings read above so neither failure affects the other.
+isCoachMarkDismissed()
+  .then((dismissed) => {
+    if (dismissed || dismissalReceived) return;
+    armCoachMark();
+    syncCoachMark(document);
+  })
+  .catch(() => undefined);

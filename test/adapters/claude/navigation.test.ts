@@ -264,6 +264,46 @@ describe('Claude navigation openers', () => {
     await opened;
   });
 
+  it('waits for a growing outgoing answer after an attachment-only prompt', async () => {
+    vi.useFakeTimers();
+    // The attachment row has no user-message, so the answer is the only observed turn.
+    const { doc, state } = installLivePage(
+      `<body><aside>${LISTED_LINK}</aside>` +
+        '<div data-index="0"><div data-testid="action-bar-edit"></div><button><img alt="old.pdf"></button></div>' +
+        '<div data-index="1"><div data-is-streaming="true"><div class="standard-markdown">old</div></div></div></body>',
+      '/chat/current',
+    );
+    doc.querySelector('a')!.addEventListener('click', () => {
+      setPathname(state, '/chat/listed');
+      doc.querySelector('.standard-markdown')!.textContent = 'old answer completed';
+      doc.querySelector('[data-is-streaming]')!.setAttribute('data-is-streaming', 'false');
+      setTimeout(() => { doc.body.innerHTML = '<div class="standard-markdown">target</div>'; }, 1200);
+    });
+
+    const opened = claudeAdapter.openConversation!('https://claude.ai/chat/listed')
+      .then(() => doc.querySelector('.standard-markdown')!.textContent);
+    await vi.runAllTimersAsync();
+    expect(await opened).toBe('target');
+  });
+
+  it('accepts a new prompt and a settled answer sharing the previous answer prefix', async () => {
+    vi.useFakeTimers();
+    const { doc, state } = installLivePage(
+      `<body><aside>${LISTED_LINK}</aside><div data-testid="user-message">q1</div>` +
+        '<div data-index="1"><div data-is-streaming="false"><div class="standard-markdown">Yes</div></div></div></body>',
+      '/chat/current',
+    );
+    doc.querySelector('a')!.addEventListener('click', () => {
+      setPathname(state, '/chat/listed');
+      doc.querySelector('[data-testid="user-message"]')!.textContent = 'q2';
+      doc.querySelector('.standard-markdown')!.textContent = 'Yes, because...';
+    });
+
+    const opened = claudeAdapter.openConversation!('https://claude.ai/chat/listed').catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await opened).toBeUndefined();
+  });
+
   it('waits for the outgoing answer when the prompt changes first', async () => {
     vi.useFakeTimers();
     const { doc, state } = installLivePage(
@@ -343,6 +383,33 @@ describe('Claude navigation openers', () => {
     await claudeAdapter.openConversation?.('https://claude.ai/chat/late', { pollMs: 5, timeoutMs: 1000 });
     expect(state.pathname).toBe('/chat/late');
     expect(doc.querySelector('.standard-markdown')?.textContent).toBe('late target');
+  });
+
+  it.each([
+    [PROJECT_HOME_PATH, (url: string) => claudeAdapter.openProjectConversation!(url)],
+    ['/chats', (url: string) => claudeAdapter.openRecentsConversation!(url)],
+  ] as const)('ignores an outgoing answer table while returning to %s', async (path, open) => {
+    vi.useFakeTimers();
+    const { doc, state, backs } = installProjectPage(
+      '<body><main><div class="standard-markdown"><table><tbody><tr><td>data</td></tr></tbody></table></div></main></body>',
+    );
+    setPathname(state, '/chat/previous');
+    backs.onBack = () => {
+      setPathname(state, path);
+      setTimeout(() => {
+        doc.body.innerHTML = LISTED_TABLE;
+        doc.querySelector('a')!.addEventListener('click', () => {
+          setPathname(state, '/chat/listed');
+          doc.body.innerHTML = OPEN_TURN;
+        });
+      }, 400);
+    };
+
+    const opened = open('https://claude.ai/chat/listed').catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await opened).toBeUndefined();
+    expect(state.pathname).toBe('/chat/listed');
+    expect(backs.count).toBe(1);
   });
 
   it('returns to the project home by route, not by the presence of a table', async () => {
@@ -473,6 +540,15 @@ describe('Claude navigation openers', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([PROJECT_HOME_PATH, '/chat/previous'])('recognizes a normalized project return from %s', async (start) => {
+    const { state, backs } = installProjectPage(`<body>${LISTED_TABLE}</body>`);
+    setPathname(state, start);
+    backs.onBack = () => setPathname(state, PROJECT_HOME_PATH);
+
+    await claudeAdapter.openProjectHome!(`https://claude.ai${PROJECT_HOME_PATH}/`, { pollMs: 1, timeoutMs: 100 });
+    expect(backs.count).toBe(start === PROJECT_HOME_PATH ? 0 : 1);
   });
 
   it('waits out a hydrating project home instead of navigating away from it', async () => {
