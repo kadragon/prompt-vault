@@ -841,8 +841,10 @@ describe('what each bulk track asks of its adapter', () => {
     let opened!: () => void;
     const open = vi.spyOn(members, track.open).mockReturnValueOnce(new Promise<void>((resolve) => (opened = resolve)));
     const home = track.home === track.open ? open : vi.spyOn(members, track.home);
-    home.mockResolvedValue(undefined);
-    vi.spyOn(track.adapter, 'extract').mockResolvedValue(makeConversation());
+    let returned!: () => void;
+    home.mockReturnValue(new Promise<void>((resolve) => (returned = resolve)));
+    let visible = makeConversation({ title: 'Previous chat' });
+    vi.spyOn(track.adapter, 'extract').mockImplementation(() => Promise.resolve(visible));
     vi.mocked(saveConversation).mockResolvedValue([]);
 
     const doc = track.page();
@@ -867,9 +869,23 @@ describe('what each bulk track asks of its adapter', () => {
     trigger.click();
     expect(doc.getElementById(BULK_PANEL_ID)).toBeNull();
 
+    visible = makeConversation({ title: CHAT.title, url: CHAT.url });
     opened();
-    await vi.waitFor(() => expect(home).toHaveBeenLastCalledWith(track.start));
-    expect(saveConversation).toHaveBeenCalledTimes(1);
+    try {
+      await vi.waitFor(() => expect(home).toHaveBeenLastCalledWith(track.start));
+      expect(saveConversation).toHaveBeenCalledTimes(1);
+      expect(saveConversation).toHaveBeenCalledWith(visible, 'md', expect.any(Date));
+
+      // A second export must stay blocked until the starting page is back.
+      trigger.click();
+      expect(doc.getElementById(BULK_PANEL_ID)).toBeNull();
+    } finally {
+      returned();
+    }
+    await vi.waitFor(() => {
+      trigger.click();
+      expect(doc.getElementById(BULK_PANEL_ID)).not.toBeNull();
+    });
   });
 
   it('leaves the bulk icon out for an adapter that cannot open a listed chat', () => {

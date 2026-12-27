@@ -276,6 +276,25 @@ describe('openBulkPanel', () => {
     expect(panel.textContent).toContain('Alpha: Failed');
   });
 
+  it('shows a rejected bundle download and lets the user close the panel', async () => {
+    const doc = freshDoc();
+    openBulkPanel(doc, {
+      listConversations: () => CONVS,
+      run: () => Promise.reject(new Error('Bundle download failed')),
+    });
+    const panel = panelOf(doc);
+    const picker = panel.querySelector('select')!;
+    picker.value = 'json-bundle';
+    picker.dispatchEvent(new doc.defaultView!.Event('change'));
+    check(checkboxes(panel)[1]);
+    buttonByText(panel, 'Export 1 selected').click();
+    await flush();
+
+    expect(panel.textContent).toContain('Bundle download failed');
+    buttonByText(panel, 'Close').click();
+    expect(doc.getElementById(BULK_PANEL_ID)).toBeNull();
+  });
+
   it('lets users correct an excessive bundle selection before starting', () => {
     const doc = freshDoc();
     const list = Array.from({ length: 101 }, (_, i) => ({ ...CONVS[0], id: String(i) }));

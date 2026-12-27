@@ -9,7 +9,11 @@ const byteLength = (text: string) => encoder.encode(text).length;
 export function createJsonBundle(targets: readonly { id?: string; title: string }[]) {
   // Bound page-controlled metadata even when no conversation fits. At most
   // 100 × 2 × 1024 code units, each costing at most six JSON bytes.
-  const labels = targets.map(({ id, title }) => ({ id: id?.slice(0, 1024), title: title.slice(0, 1024) }));
+  const labels = targets.map(({ id, title }) => ({
+    id: id?.slice(0, 1024),
+    // Drop the dangling high surrogate if the limit splits a pair.
+    title: title.slice(0, 1024).replace(/[\uD800-\uDBFF]$/u, ''),
+  }));
   const items = labels.map((label) => JSON.stringify({ ...label, included: false, reason: 'extraction_failed' }));
   let included = 0;
 

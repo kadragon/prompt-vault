@@ -284,8 +284,8 @@ describe('collectPagedExchanges — lazily paged exchange list', () => {
   // The guard that makes the single ordered final read safe. Live measurement found the list
   // append-only at 11 and 16 exchanges; if a recycling window ever appears at a larger scale,
   // the final read would silently return only what is left instead of the whole conversation.
-  it('fails loud when exchanges are dropped after being loaded', async () => {
-    const paged = makePagedDoc({ total: 16, trimTo: 6 });
+  it.each([6, 15])('fails loud when only %i of 16 loaded exchanges remain', async (trimTo) => {
+    const paged = makePagedDoc({ total: 16, trimTo });
     await expect(collectPagedExchanges(paged.doc, fast)).rejects.toThrow(
       /of 16 loaded exchanges are still on the page/,
     );

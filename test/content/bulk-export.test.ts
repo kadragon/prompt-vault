@@ -142,14 +142,15 @@ describe('bulkExport', () => {
     // The file IS there — reporting it as a failure would be wrong, and reporting
     // nothing would let a whole Japanese batch look clean while every page was tofu
     // boxes (AGENTS.md #4).
-    const { save, sleep } = deps((c) => Promise.resolve(c.title === 'b' ? ['あ', '😀'] : []));
+    const missing: Record<string, string[]> = { b: ['✅', '😀'], c: ['😀'] };
+    const { save, sleep } = deps((c) => Promise.resolve(missing[c.title] ?? []));
 
-    return bulkExport([target('a'), target('b')], 'pdf', NOW, { save, sleep }).then((summary) => {
+    return bulkExport([target('a'), target('b'), target('c')], 'pdf', NOW, { save, sleep }).then((summary) => {
       expect(summary).toEqual({
-        total: 2,
-        succeeded: 2,
+        total: 3,
+        succeeded: 3,
         failed: [],
-        warnings: [{ title: 'b', unsupported: ['あ', '😀'] }],
+        warnings: [{ title: 'b', unsupported: ['✅', '😀'] }, { title: 'c', unsupported: ['😀'] }],
       });
     });
   });
