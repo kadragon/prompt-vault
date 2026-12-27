@@ -97,7 +97,7 @@ describe('createBootstrap', () => {
     ticks(tick, MOUNT_GRACE_TICKS);
     openBulkPanel(doc, {
       listConversations: () => [],
-      run: async () => { throw new Error('unexpected export'); },
+      run: () => Promise.reject(new Error('unexpected export')),
     });
 
     applySettings({ ...DEFAULT_SETTINGS, share: false });
