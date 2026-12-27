@@ -503,8 +503,9 @@ async function openFromList(
   // Taken only now: finding the link can take seconds, and a chat that changed meanwhile would
   // look like the target having replaced it.
   const outgoing = renderedTurns();
+  const settledBeforeClick = streamState(document) === 'settled';
   anchor.click();
-  if (await waitForOpenedConversation(target.id, outgoing, pollMs, timeoutMs)) return;
+  if (await waitForOpenedConversation(target.id, outgoing, settledBeforeClick, pollMs, timeoutMs)) return;
   throw new ExtractionError(list.timedOut);
 }
 
@@ -554,6 +555,7 @@ function renderedTurns() {
 async function waitForOpenedConversation(
   id: string,
   outgoing: ReturnType<typeof renderedTurns>,
+  settledBeforeClick: boolean,
   pollMs: number,
   timeoutMs: number,
 ): Promise<boolean> {
@@ -569,11 +571,16 @@ async function waitForOpenedConversation(
       const old = before.get(node);
       return roleOf(node) === 'user' || old === undefined || (text !== old && !(old && text?.startsWith(old)));
     });
-    if (changed.length && changed.length === turns.length && answersReplaced) return true;
+    const allChanged = changed.length > 0 && changed.length === turns.length;
+    if (allChanged && answersReplaced) return true;
+    // A different prompt can get a longer answer with the same opening.
+    // Require a settled answer on both sides of the click and a stable view.
+    const settledReplacement = allChanged && settledBeforeClick &&
+      turns.some(({ node }) => roleOf(node) === 'user') && streamState(document) === 'settled';
     const same = turns.length === previous.length && turns.every(
       ({ node, text }, i) => node === previous[i].node && text === previous[i].text,
     );
-    stable = changed.length && answersReplaced && same ? stable + 1 : 0;
+    stable = changed.length && (answersReplaced || settledReplacement) && same ? stable + 1 : 0;
     if (stable >= OPEN_SETTLE_ROUNDS) return true;
     previous = turns;
   }

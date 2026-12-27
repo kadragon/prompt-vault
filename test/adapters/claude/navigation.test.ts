@@ -270,7 +270,7 @@ describe('Claude navigation openers', () => {
     const { doc, state } = installLivePage(
       `<body><aside>${LISTED_LINK}</aside>` +
         '<div data-index="0"><div data-testid="action-bar-edit"></div><button><img alt="old.pdf"></button></div>' +
-        '<div data-index="1" data-is-streaming="true"><div class="standard-markdown">old</div></div></body>',
+        '<div data-index="1"><div data-is-streaming="true"><div class="standard-markdown">old</div></div></div></body>',
       '/chat/current',
     );
     doc.querySelector('a')!.addEventListener('click', () => {
@@ -284,6 +284,24 @@ describe('Claude navigation openers', () => {
       .then(() => doc.querySelector('.standard-markdown')!.textContent);
     await vi.runAllTimersAsync();
     expect(await opened).toBe('target');
+  });
+
+  it('accepts a new prompt and a settled answer sharing the previous answer prefix', async () => {
+    vi.useFakeTimers();
+    const { doc, state } = installLivePage(
+      `<body><aside>${LISTED_LINK}</aside><div data-testid="user-message">q1</div>` +
+        '<div data-index="1"><div data-is-streaming="false"><div class="standard-markdown">Yes</div></div></div></body>',
+      '/chat/current',
+    );
+    doc.querySelector('a')!.addEventListener('click', () => {
+      setPathname(state, '/chat/listed');
+      doc.querySelector('[data-testid="user-message"]')!.textContent = 'q2';
+      doc.querySelector('.standard-markdown')!.textContent = 'Yes, because...';
+    });
+
+    const opened = claudeAdapter.openConversation!('https://claude.ai/chat/listed').catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await opened).toBeUndefined();
   });
 
   it('waits for the outgoing answer when the prompt changes first', async () => {
