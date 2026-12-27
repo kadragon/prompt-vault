@@ -127,6 +127,14 @@ describe('downloadPdf font registration', () => {
     expect(stubs.download).toHaveBeenCalledOnce();
   });
 
+  it('propagates a failed PDF download so the batch cannot count it as saved', async () => {
+    stubs.loadJetendardVfs.mockResolvedValue({ [JETENDARD_VFS_KEY]: 'AAA' });
+    stubs.download.mockRejectedValueOnce(new Error('PDF generation failed'));
+    const downloadPdf = await freshDownloadPdf();
+
+    await expect(downloadPdf(CONVERSATION, NOW)).rejects.toThrow('PDF generation failed');
+  });
+
   it('reports the undrawable characters of the document it saved', async () => {
     stubs.loadJetendardVfs.mockResolvedValue({ 'Jetendard-Regular.ttf': 'AAA' });
     const downloadPdf = await freshDownloadPdf();
@@ -135,8 +143,8 @@ describe('downloadPdf font registration', () => {
     expect(covered).toEqual([]);
 
     stubs.loadCjkVfs.mockResolvedValue({ [CJK_VFS_KEY]: 'CCC' });
-    const mixed = await downloadPdf({ ...CONVERSATION, messages: [{ role: 'user', content: 'あ 中 😀' }] }, NOW);
-    expect(mixed).toEqual(['😀']);
+    const mixed = await downloadPdf({ ...CONVERSATION, messages: [{ role: 'user', content: 'あ 中 😀 🙂' }] }, NOW);
+    expect(mixed).toEqual(['😀', '🙂']);
   });
 });
 

@@ -69,10 +69,25 @@ describe('saveConversation', () => {
     expect(downloadPdf).not.toHaveBeenCalled();
   });
 
-  it('md: removes the transient anchor after clicking (no leftover in the DOM)', async () => {
+  it('md: starts one download and keeps the URL readable until the browser handles the click', async () => {
     const doc = bodyDoc();
+    const revoked = new Set<string>();
+    URL.revokeObjectURL = (url) => { revoked.add(url); };
+    const downloads: string[] = [];
+    doc.addEventListener('click', (event) => {
+      event.preventDefault();
+      const { href } = event.target as HTMLAnchorElement;
+      // Model a browser that consumes the URL after click dispatch returns.
+      setTimeout(() => {
+        if (!revoked.has(href)) downloads.push(href);
+      }, 0);
+    });
+
     await saveConversation(conversation(), 'md', NOW, doc);
     expect(doc.querySelectorAll('a')).toHaveLength(0);
+    vi.runAllTimers();
+    expect(downloads).toEqual(['blob:mock']);
+    expect(revoked.has('blob:mock')).toBe(true);
   });
 
   it('json: downloads the JSON with the derived filename, mime, and content', async () => {
