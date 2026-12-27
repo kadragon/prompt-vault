@@ -578,8 +578,8 @@ async function waitForOpenedConversation(
     // distinguishes the target from that remount.
     const sameIds = current.length === outgoing.length && current.every(({ id }, i) => id === outgoing[i].id);
     const mixed = !sameIds && current.some(({ id, signature }) => id ? oldIds.has(id) : oldContent.has(signature));
-    const remount = sameIds && current.every(({ prompt, signature }, i) =>
-      prompt === outgoing[i].prompt && (outgoing[i].pending || signature === outgoing[i].signature));
+    const remount = sameIds && current.every(({ prompt, node }, i) =>
+      prompt === outgoing[i].prompt && (!outgoing[i].answer || answerContent(node) === outgoing[i].answer));
     if (mixed || remount || current.every(({ signature }) => oldContent.has(signature)) ||
         current.some(({ node, id }) => oldNodes.get(node) === id)) {
       previous = null;
@@ -596,12 +596,18 @@ async function waitForOpenedConversation(
 
 function snapshotOutgoing() {
   // Gemini can mount the prompt before there is even a busy marker.
-  return renderedExchanges().map((exchange) => {
-    const response = exchange.node.querySelector(selectors.modelResponse);
-    const answered = response?.querySelector(selectors.assistantMarkdown)?.textContent?.trim()
-      || response?.querySelector(selectors.generatedImage);
-    return { ...exchange, pending: !answered || isStreaming(exchange.node) };
-  });
+  return renderedExchanges().map((exchange) => ({
+    ...exchange,
+    answer: isStreaming(exchange.node) ? null : answerContent(exchange.node),
+  }));
+}
+
+// Sources and action labels can change on a remount without changing the reply.
+function answerContent(node: Element): string | null {
+  const response = node.querySelector(selectors.modelResponse);
+  const prose = response?.querySelector(selectors.assistantMarkdown)?.textContent?.trim();
+  const image = Boolean(response?.querySelector(selectors.generatedImage));
+  return prose || image ? JSON.stringify([prose, image]) : null;
 }
 
 /** Snapshot the exchange IDs and text before the router can mutate the nodes. */

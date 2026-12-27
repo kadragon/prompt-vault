@@ -341,28 +341,35 @@ describe('geminiAdapter.openConversation', () => {
   });
 
   it.each([
-    { response: 'streaming', mixed: true },
-    { response: 'streaming', mixed: false },
-    { response: 'missing', mixed: false },
-    { response: 'empty', mixed: false },
-  ] as const)('waits for a remounted outgoing answer (target already present: $mixed, $response)', async ({ response, mixed }) => {
+    { response: 'streaming', mixed: true, earlier: false },
+    { response: 'streaming', mixed: false, earlier: false },
+    { response: 'missing', mixed: false, earlier: false },
+    { response: 'empty', mixed: false, earlier: false },
+    { response: 'streaming', mixed: false, earlier: true },
+  ] as const)('waits for a remounted outgoing answer (target already present: $mixed, $response, history: $earlier)', async (view) => {
+    const { response, mixed, earlier } = view;
     vi.useFakeTimers();
     try {
-      const outgoing = (answer: string) =>
-        '<div class="conversation-container" id="c_old"><user-query>outgoing</user-query>' + answer + '</div>';
+      const outgoing = (answer: string, sources: string) => {
+        const history = '<div class="conversation-container" id="c_first"><user-query>first</user-query>' +
+          '<model-response><div class="markdown"><p>settled</p></div>' + sources + '</model-response></div>';
+        return (earlier ? history : '') +
+          '<div class="conversation-container" id="c_old"><user-query>outgoing</user-query>' + answer + '</div>';
+      };
       const initial = {
         streaming: '<model-response><div class="markdown" aria-busy="true"><p>old</p></div></model-response>',
         missing: '',
         empty: '<model-response></model-response>',
       };
+      const before = outgoing(initial[response], '<sources-list>sources</sources-list>');
       const { doc, state } = installLivePage(
-        `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${outgoing(initial[response])}</body>`,
+        `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${before}</body>`,
         `/app/${OTHER}`,
       );
       doc.querySelector('a')!.addEventListener('click', () => {
         setPathname(state, `/app/${TARGET}`);
         const completed = '<model-response><div class="markdown" aria-busy="false"><p>old answer completed</p></div></model-response>';
-        doc.body.innerHTML = outgoing(completed) + (mixed ? exchange('target', 'c_new') : '');
+        doc.body.innerHTML = outgoing(completed, '') + (mixed ? exchange('target', 'c_new') : '');
         setTimeout(() => { doc.body.innerHTML = exchange('target', 'c_new'); }, 4200);
       });
 
