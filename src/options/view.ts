@@ -85,6 +85,7 @@ export function renderOptions(
   const formatBoxes = new Map<ExportFormat, HTMLInputElement>();
   let confirmed = settings;
   let pending = 0;
+  let saveError = '';
   const finishSave = (): void => {
     // Writes settle in lock order. Keep newer clicks visible until the queue drains,
     // then restore the last confirmed values even if the final write failed.
@@ -94,23 +95,27 @@ export function renderOptions(
     bulkBox.checked = current.bulk;
     shareBox.checked = current.share;
     // A newer validation warning or a failed write takes precedence over success.
-    if (!note.textContent) showNote(OPTIONS_SAVED_NOTE, false);
+    if (saveError) showNote(saveError, true);
+    else if (!note.textContent) showNote(OPTIONS_SAVED_NOTE, false);
   };
 
   const persist = (key: ToolbarSetting): void => {
     const next = { ...current, formats: { ...current.formats } };
-    showNote('', false);
+    if (pending === 0) saveError = '';
+    showNote(saveError, Boolean(saveError));
     pending++;
     void save(next, key).then(
       (stored) => {
         confirmed = stored;
         if (key !== 'bulk' && key !== 'share' && stored.formats[key] !== next.formats[key]) {
-          showNote(OPTIONS_MIN_FORMAT_NOTE, true);
+          saveError ||= OPTIONS_MIN_FORMAT_NOTE;
+          showNote(saveError, true);
         }
         finishSave();
       },
       () => {
-        showNote(OPTIONS_SAVE_FAILED_NOTE, true);
+        saveError = OPTIONS_SAVE_FAILED_NOTE;
+        showNote(saveError, true);
         finishSave();
       },
     );

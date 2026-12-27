@@ -136,6 +136,28 @@ describe('renderOptions', () => {
     expect(box('share').checked).toBe(true);
   });
 
+  it('retains a failure through another click while a second save is pending', async () => {
+    let finish!: () => void;
+    const second = new Promise<void>((resolve) => { finish = resolve; });
+    let attempt = 0;
+    const { box, note, fireChange } = mount(DEFAULT_SETTINGS, () => {
+      if (++attempt === 1) return Promise.reject(new Error('quota'));
+      return second;
+    });
+
+    fireChange(box('bulk'), false);
+    fireChange(box('share'), false);
+    await flush();
+    fireChange(box('format-html'), false);
+    finish();
+    await flush();
+    expect(note()).toBe('Could not save. Please try again.');
+
+    fireChange(box('bulk'), true);
+    await flush();
+    expect(note()).toBe('Saved.');
+  });
+
   it('shows a fail-loud note (not "Saved.") when the save rejects', async () => {
     const { box, note, fireChange } = mount(DEFAULT_SETTINGS, () => Promise.reject(new Error('quota')));
     fireChange(box('format-pdf'), false);
