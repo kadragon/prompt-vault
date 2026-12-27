@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import { geminiAdapter } from '../../../src/adapters/gemini';
 import { ExtractionError } from '../../../src/core/errors';
 import {
+  ERR_CONVERSATION_CHANGED,
   ERR_GEMINI_NOTEBOOK_HOME_LINK_MISSING,
   ERR_GEMINI_NOTEBOOK_HOME_TIMED_OUT,
   ERR_GEMINI_NOTEBOOK_LIST_LOADING,
@@ -274,6 +275,28 @@ describe('geminiAdapter.openProjectConversation', () => {
     await expect(
       geminiAdapter.openProjectConversation!(memberUrl(['First', title], 1), { pollMs: 0, timeoutMs: 30 }),
     ).rejects.toThrow(new ExtractionError(ERR_GEMINI_NOTEBOOK_OPEN_MISMATCH));
+  });
+
+  it.each([300, 800])('rejects a switch to a same-titled chat after %i ms', async (delayMs) => {
+    vi.useFakeTimers();
+    try {
+      const { doc, go } = installLivePage(sidebar(NOTEBOOK) + history('First', 'First'), HOME);
+      wireRows(doc, go, [CHAT_A, CHAT_B], ['Google Gemini']);
+      doc.querySelector('button')!.addEventListener('click', () => {
+        setTimeout(() => {
+          go(`/app/${CHAT_B}`);
+          doc.body.innerHTML = exchange('unselected', 'c_1');
+          doc.title = 'First - Google Gemini';
+        }, delayMs);
+      });
+
+      const opened = geminiAdapter.openProjectConversation!(memberUrl(['First', 'First'], 0));
+      const rejected = expect(opened).rejects.toThrow(new ExtractionError(ERR_CONVERSATION_CHANGED));
+      await vi.runAllTimersAsync();
+      await rejected;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('waits out a document title that lags the opened render', async () => {

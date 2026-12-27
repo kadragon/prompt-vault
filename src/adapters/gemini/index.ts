@@ -811,7 +811,16 @@ async function openProjectConversation(url: string, opts: OpenConversationOption
 
   const outgoing = renderedExchanges();
   button.click();
-  if (!(await waitForOpenedConversation((pathname) => CONVERSATION_ID_PATH.test(pathname), outgoing, pollMs, timeoutMs))) {
+  // The row exposes no chat ID. Once the click reveals one, a matching title
+  // on a different route cannot establish that it is the selected member.
+  let openedPath = CONVERSATION_ID_PATH.test(location.pathname) ? location.pathname : undefined;
+  const onMemberRoute = (path: string): boolean => {
+    if (openedPath && !sameConversationPath(path, openedPath)) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
+    if (!CONVERSATION_ID_PATH.test(path)) return false;
+    openedPath ??= path;
+    return true;
+  };
+  if (!(await waitForOpenedConversation(onMemberRoute, outgoing, pollMs, timeoutMs))) {
     throw new ExtractionError(ERR_GEMINI_OPEN_TIMED_OUT);
   }
   await assertOpenedMember(member, pollMs, timeoutMs);
@@ -828,10 +837,12 @@ async function assertOpenedMember(member: NotebookMember, pollMs: number, timeou
   if (!member.title) return;
   const deadline = Date.now() + timeoutMs;
   // Require the suffix so a bare loading title cannot confirm a chat named "Google Gemini".
+  const path = location.pathname;
   const expected = `${member.title}${TITLE_SUFFIX}`;
   while ((document.title ?? '').split(LRM).join('').trim() !== expected) {
     if (Date.now() >= deadline) throw new ExtractionError(ERR_GEMINI_NOTEBOOK_OPEN_MISMATCH);
     await delay(pollMs);
+    if (!sameConversationPath(location.pathname, path)) throw new ExtractionError(ERR_CONVERSATION_CHANGED);
   }
 }
 
