@@ -240,7 +240,7 @@ describe('geminiAdapter.openConversation', () => {
 
   it('does not resolve on a stale render when the route flips before the exchange DOM swaps', async () => {
     // Gemini's router updates the URL first, so for a moment the route matches, exchanges are
-    // rendered, and `messageSignature()` still describes the OUTGOING conversation. Accepting that
+    // rendered, and the fingerprint still describes the OUTGOING conversation. Accepting that
     // let `driveBulkPanel` extract the previous chat and save it under this conversation's name —
     // silent wrong output (AGENTS.md #4).
     //
@@ -293,6 +293,31 @@ describe('geminiAdapter.openConversation', () => {
       await vi.advanceTimersByTimeAsync(4000);
       await settled;
       expect(doc.querySelector('user-query')?.textContent).toBe('the target conversation');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['shrinking', 'remounted subset', 'mixed'])('waits out a %s view containing outgoing exchanges', async (view) => {
+    vi.useFakeTimers();
+    try {
+      const { doc, state } = installLivePage(
+        `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>` +
+          exchange('first', 'c_first') + exchange('outgoing', 'c_old') + '</body>',
+        `/app/${OTHER}`,
+      );
+      doc.querySelector('a')!.addEventListener('click', () => {
+        setPathname(state, `/app/${TARGET}`);
+        doc.getElementById('c_first')!.remove();
+        if (view === 'remounted subset') doc.body.innerHTML = exchange('outgoing', 'c_old');
+        if (view === 'mixed') doc.body.insertAdjacentHTML('beforeend', exchange('target', 'c_new'));
+        setTimeout(() => { doc.body.innerHTML = exchange('target', 'c_new'); }, 4200);
+      });
+
+      const opened = geminiAdapter.openConversation!(`https://gemini.google.com/app/${TARGET}`)
+        .then(() => Array.from(doc.querySelectorAll('user-query'), (node) => node.textContent));
+      await vi.runAllTimersAsync();
+      expect(await opened).toEqual(['target']);
     } finally {
       vi.useRealTimers();
     }

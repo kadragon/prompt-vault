@@ -541,9 +541,9 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
     throw new ExtractionError(ERR_GEMINI_OPEN_LINK_MISSING);
   }
 
-  const beforeSignature = messageSignature();
+  const outgoing = renderedExchanges();
   anchor.click();
-  if (await waitForOpenedConversation(isTargetRoute, beforeSignature, pollMs, timeoutMs)) return;
+  if (await waitForOpenedConversation(isTargetRoute, outgoing, pollMs, timeoutMs)) return;
   throw new ExtractionError(ERR_GEMINI_OPEN_TIMED_OUT);
 }
 
@@ -558,31 +558,39 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
  */
 async function waitForOpenedConversation(
   isTargetRoute: (pathname: string) => boolean,
-  beforeSignature: string,
+  outgoing: ReturnType<typeof renderedExchanges>,
   pollMs: number,
   timeoutMs: number,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
+  const oldIds = new Map(outgoing.map(({ node, id }) => [node, id]));
+  const oldContent = new Set(outgoing.map(({ signature }) => signature));
   let previous: string | null = null;
   let stable = 0;
   while (Date.now() < deadline) {
     await delay(pollMs);
-    if (!isTargetRoute(location.pathname) || !hasRenderedMessages()) {
+    const current = isTargetRoute(location.pathname) ? renderedExchanges() : [];
+    // A partial teardown can stay still for several polls. Require new content and
+    // wait for the old containers to leave, even if target rows already coexist.
+    if (current.every(({ signature }) => oldContent.has(signature)) ||
+        current.some(({ node, id }) => oldIds.get(node) === id)) {
       previous = null;
       stable = 0;
       continue;
     }
-    const signature = messageSignature();
+    const signature = current.map((exchange) => exchange.signature).join('\n');
     stable = signature === previous ? stable + 1 : 0;
     previous = signature;
-    if (signature !== beforeSignature && stable >= OPEN_RENDER_SETTLE_ROUNDS) return true;
+    if (stable >= OPEN_RENDER_SETTLE_ROUNDS) return true;
   }
   return false;
 }
 
-/** The exchange containers currently in the document, as object references. */
-function renderedExchanges(): Element[] {
-  return Array.from(document.querySelectorAll(selectors.exchange));
+/** Snapshot the exchange IDs and text before the router can mutate the nodes. */
+function renderedExchanges() {
+  return Array.from(document.querySelectorAll(selectors.exchange), (node) => ({
+    node, id: node.id, signature: JSON.stringify([node.id, node.textContent]),
+  }));
 }
 
 /**
@@ -630,11 +638,6 @@ function findSidebarAnchor(id: string): HTMLElement | null {
 
 function hasRenderedMessages(): boolean {
   return document.querySelector(selectors.exchange) !== null;
-}
-
-/** Fingerprint every exchange's ID and complete text; structured encoding avoids delimiter collisions. */
-function messageSignature(): string {
-  return JSON.stringify(renderedExchanges().map((exchange) => [exchange.getAttribute('id') ?? '', exchange.textContent ?? '']));
 }
 
 // --- Notebook (project) bulk track -----------------------------------------------------------
@@ -806,9 +809,9 @@ async function openProjectConversation(url: string, opts: OpenConversationOption
     throw new ExtractionError(ERR_GEMINI_NOTEBOOK_ROW_MISSING);
   }
 
-  const beforeSignature = messageSignature();
+  const outgoing = renderedExchanges();
   button.click();
-  if (!(await waitForOpenedConversation((pathname) => CONVERSATION_ID_PATH.test(pathname), beforeSignature, pollMs, timeoutMs))) {
+  if (!(await waitForOpenedConversation((pathname) => CONVERSATION_ID_PATH.test(pathname), outgoing, pollMs, timeoutMs))) {
     throw new ExtractionError(ERR_GEMINI_OPEN_TIMED_OUT);
   }
   await assertOpenedMember(member, pollMs, timeoutMs);
