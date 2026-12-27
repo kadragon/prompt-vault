@@ -66,6 +66,7 @@ export function createModal(doc: Document, options: ModalOptions) {
   // Escape is bound on the document (focus may still sit on the toolbar button), so every
   // teardown path must unbind it — a detached panel's listener would otherwise keep firing.
   const onKeydown = (e: KeyboardEvent): void => {
+    if (e.isComposing) return;
     if (e.key === 'Escape') close();
     else trapTab(dialog, e);
   };

@@ -172,6 +172,19 @@ describe('openSharePanel', () => {
     expect(termInput(doc).value).toBe('제인');
   });
 
+  it('keeps the review when Escape cancels an IME composition, then closes on ordinary Escape', () => {
+    const { doc } = open();
+    addTerm(doc, 'Acme');
+    const input = termInput(doc);
+    input.focus();
+    input.value = '제';
+    input.dispatchEvent(event(doc, 'KeyboardEvent', 'keydown', { key: 'Escape', isComposing: true }));
+    expect(preview(doc)).toContain('[REDACTED] will reply.');
+
+    input.dispatchEvent(event(doc, 'KeyboardEvent', 'keydown', { key: 'Escape' }));
+    expect(doc.getElementById(SHARE_PANEL_ID)).toBeNull();
+  });
+
   it('groups identical values into one row with a count; unchecking it keeps every occurrence', () => {
     const { doc } = open(
       makeConversation({
