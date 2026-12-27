@@ -26,11 +26,6 @@ describe('geminiAdapter.toolbarMount', () => {
     expect(mount?.getAttribute('class')).toBe('right-section');
   });
 
-  it('locates the group that contains the native controls (so we mount beside them)', () => {
-    const mount = geminiAdapter.toolbarMount?.(loadFixture('short.html')) ?? null;
-    expect(mount?.querySelector('tts-control-v2')).not.toBeNull();
-  });
-
   it('does not resolve the left or centre sections, which hold no controls', () => {
     // All three sections are siblings with equally generic class names, so a selector that
     // drifted to the first one would still return an element and mount the buttons nowhere

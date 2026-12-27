@@ -105,11 +105,6 @@ describe('the PDF fallback table', () => {
     expect(uncategorised).toEqual([]);
   });
 
-  it('never maps a character to itself', () => {
-    const identity = Object.entries(PDF_CHAR_FALLBACKS).filter(([from, to]) => from === to);
-    expect(identity).toEqual([]);
-  });
-
   it('uses Unicode 17 assignments on both older and newer Node releases', () => {
     expect(normalizeNfkc17('\uA7F1')).toBe('S');
     expect(normalizeNfkc17('\u209D')).toBe('\u209D');

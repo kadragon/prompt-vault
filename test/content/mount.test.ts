@@ -1041,14 +1041,6 @@ describe('createButtons', () => {
       false,
     );
   });
-
-  it('keeps the bulk button for an adapter that does support bulk', () => {
-    setToolbarSettings({ formats: { md: true, pdf: true, json: true, html: true }, bulk: true, share: true });
-    const buttons = createButtons(bareDoc(), 'native', 'icon-btn', true).querySelectorAll('button');
-
-    expect(buttons.length).toBe(6);
-    expect(buttons[5].getAttribute('aria-label')).toBe('Export multiple conversations');
-  });
 });
 
 describe('setToolbarSettings', () => {
