@@ -68,6 +68,29 @@ export async function saveSettings(settings: ToolbarSettings): Promise<void> {
   await chrome.storage.sync.set({ [STORAGE_KEY]: sanitize(settings) });
 }
 
+export type ToolbarSetting = ExportFormat | 'bulk' | 'share';
+
+/**
+ * The popup and embedded options page can both edit the same sync item. Serialize
+ * their read/modify/write cycles and apply only the clicked control: the form may
+ * have opened before another edit, or rendered defaults after a failed read.
+ */
+export function saveSetting(key: ToolbarSetting, value: boolean): Promise<ToolbarSettings> {
+  return navigator.locks.request(STORAGE_KEY, async () => {
+    const stored = await loadSettings();
+    if (key === 'bulk' || key === 'share') {
+      stored[key] = value;
+    } else {
+      // A stale form may try to turn off the last format. Keep it enabled instead
+      // of letting sanitize repair an all-off selection by enabling every format.
+      if (!value && !FORMAT_KEYS.some((k) => k !== key && stored.formats[k])) return stored;
+      stored.formats[key] = value;
+    }
+    await saveSettings(stored);
+    return stored;
+  });
+}
+
 /**
  * Invoke `callback` with the new settings whenever they change in chrome.storage.sync
  * (e.g. the options page saves in another tab). Returns an unsubscribe function.

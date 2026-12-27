@@ -5,7 +5,7 @@
 // to real storage lives in main.ts.
 
 import type { ExportFormat } from '../content/save-conversation';
-import { FORMAT_KEYS, type ToolbarSettings } from '../settings/store';
+import { FORMAT_KEYS, type ToolbarSetting, type ToolbarSettings } from '../settings/store';
 import {
   DOWNLOAD_HTML_LABEL,
   DOWNLOAD_JSON_LABEL,
@@ -58,7 +58,7 @@ export function renderOptions(
   doc: Document,
   app: HTMLElement,
   settings: ToolbarSettings,
-  save: (settings: ToolbarSettings) => Promise<void>,
+  save: (settings: ToolbarSettings, key: ToolbarSetting) => Promise<ToolbarSettings>,
 ): void {
   doc.title = OPTIONS_TITLE;
 
@@ -75,24 +75,55 @@ export function renderOptions(
   note.id = 'note';
 
   // Working copy mutated by the handlers; a snapshot of it is persisted on every change.
-  const current: ToolbarSettings = { formats: { ...settings.formats }, bulk: settings.bulk, share: settings.share };
+  let current: ToolbarSettings = { formats: { ...settings.formats }, bulk: settings.bulk, share: settings.share };
 
   const showNote = (text: string, isError: boolean): void => {
     note.textContent = text;
     note.classList.toggle('error', isError);
   };
 
-  const persist = (): void => {
-    // Report success only after the write actually resolves; surface a fail-loud note if it
-    // rejects (e.g. sync write-quota exceeded) rather than a misleading "Saved.".
-    void save({ formats: { ...current.formats }, bulk: current.bulk, share: current.share }).then(
-      () => showNote(OPTIONS_SAVED_NOTE, false),
-      () => showNote(OPTIONS_SAVE_FAILED_NOTE, true),
+  const formatBoxes = new Map<ExportFormat, HTMLInputElement>();
+  let confirmed = settings;
+  let pending = 0;
+  let saveError = '';
+  const finishSave = (): void => {
+    // Writes settle in lock order. Keep newer clicks visible until the queue drains,
+    // then restore the last confirmed values even if the final write failed.
+    if (--pending > 0) return;
+    current = { ...confirmed, formats: { ...confirmed.formats } };
+    formatBoxes.forEach((box, key) => { box.checked = current.formats[key]; });
+    bulkBox.checked = current.bulk;
+    shareBox.checked = current.share;
+    // A newer validation warning or a failed write takes precedence over success.
+    if (saveError) showNote(saveError, true);
+    else if (!note.textContent) showNote(OPTIONS_SAVED_NOTE, false);
+  };
+
+  const persist = (key: ToolbarSetting): void => {
+    const next = { ...current, formats: { ...current.formats } };
+    if (pending === 0) saveError = '';
+    showNote(saveError, Boolean(saveError));
+    pending++;
+    void save(next, key).then(
+      (stored) => {
+        confirmed = stored;
+        if (key !== 'bulk' && key !== 'share' && stored.formats[key] !== next.formats[key]) {
+          saveError ||= OPTIONS_MIN_FORMAT_NOTE;
+          showNote(saveError, true);
+        }
+        finishSave();
+      },
+      () => {
+        saveError = OPTIONS_SAVE_FAILED_NOTE;
+        showNote(saveError, true);
+        finishSave();
+      },
     );
   };
 
   for (const key of FORMAT_KEYS) {
     const box = checkbox(doc, `format-${key}`, current.formats[key]);
+    formatBoxes.set(key, box);
     box.addEventListener('change', () => {
       // Guard the min-one invariant: reject unchecking the last enabled format.
       const enabledCount = FORMAT_KEYS.filter((k) => current.formats[k]).length;
@@ -102,7 +133,7 @@ export function renderOptions(
         return;
       }
       current.formats[key] = box.checked;
-      persist();
+      persist(key);
     });
     fieldset.appendChild(labeledRow(doc, box, FORMAT_LABELS[key]));
   }
@@ -111,7 +142,7 @@ export function renderOptions(
   const bulkBox = checkbox(doc, 'bulk', current.bulk);
   bulkBox.addEventListener('change', () => {
     current.bulk = bulkBox.checked;
-    persist();
+    persist('bulk');
   });
   const bulkRow = labeledRow(doc, bulkBox, OPTIONS_BULK_LABEL);
 
@@ -119,7 +150,7 @@ export function renderOptions(
   const shareBox = checkbox(doc, 'share', current.share);
   shareBox.addEventListener('change', () => {
     current.share = shareBox.checked;
-    persist();
+    persist('share');
   });
   const shareRow = labeledRow(doc, shareBox, OPTIONS_SHARE_LABEL);
 

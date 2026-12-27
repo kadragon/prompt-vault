@@ -8,6 +8,7 @@ import {
   isCoachMarkVisible,
   resetCoachMarkAbsence,
 } from '../../src/content/coach-mark';
+import { BULK_PANEL_ID, openBulkPanel } from '../../src/content/bulk-panel';
 import { CONTAINER_ID, setToolbarSettings } from '../../src/content/mount';
 import { DEFAULT_SETTINGS, type ToolbarSettings } from '../../src/settings/store';
 
@@ -88,6 +89,24 @@ describe('createBootstrap', () => {
 
     tick();
     expect(doc.getElementById(CONTAINER_ID)).not.toBeNull();
+  });
+
+  it('keeps a remounted overlay below the open bulk dialog after a settings update', () => {
+    const doc = bareDoc();
+    const { tick, applySettings } = createBootstrap({ doc, getHref: () => CONV_URL });
+    ticks(tick, MOUNT_GRACE_TICKS);
+    openBulkPanel(doc, {
+      listConversations: () => [],
+      run: () => Promise.reject(new Error('unexpected export')),
+    });
+
+    applySettings({ ...DEFAULT_SETTINGS, share: false });
+
+    const toolbar = doc.getElementById(CONTAINER_ID)!;
+    const backdrop = doc.getElementById(BULK_PANEL_ID)!;
+    // The new toolbar follows the backdrop in paint order, so equal layers would
+    // let clicks reach the background while the modal is open.
+    expect(Number(toolbar.style.zIndex)).toBeLessThan(Number(backdrop.style.zIndex));
   });
 
   it('restarts the coach mark teardown grace on an SPA href change', () => {

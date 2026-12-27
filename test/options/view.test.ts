@@ -24,7 +24,7 @@ function mount(
   const saved: ToolbarSettings[] = [];
   renderOptions(doc, app, settings, (s) => {
     saved.push(s);
-    return saveResult();
+    return saveResult().then(() => s);
   });
 
   const box = (id: string): HTMLInputElement => doc.getElementById(id) as HTMLInputElement;
@@ -98,6 +98,62 @@ describe('renderOptions', () => {
     fireChange(box('format-pdf'), false);
     // Note is set from the resolved-promise handler, so it is empty until microtasks flush.
     expect(note()).toBe('');
+    await flush();
+    expect(note()).toBe('Saved.');
+  });
+
+  it('clears a previous confirmation until the next save finishes', async () => {
+    const { box, note, fireChange } = mount();
+    fireChange(box('bulk'), false);
+    await flush();
+    expect(note()).toBe('Saved.');
+    fireChange(box('share'), false);
+    expect(note()).toBe('');
+    await flush();
+    expect(note()).toBe('Saved.');
+  });
+
+  it('keeps a newer validation message when the preceding save resolves', async () => {
+    const { box, note, fireChange } = mount({
+      ...DEFAULT_SETTINGS, formats: { md: true, pdf: true, json: false, html: false },
+    });
+    fireChange(box('format-pdf'), false);
+    fireChange(box('format-md'), false);
+    await flush();
+    expect(note()).toBe('At least one export format must stay enabled.');
+  });
+
+  it('restores the last saved checkboxes when a later pending change fails', async () => {
+    let attempt = 0;
+    const { box, note, fireChange } = mount(DEFAULT_SETTINGS, () =>
+      ++attempt === 1 ? Promise.resolve() : Promise.reject(new Error('quota')),
+    );
+    fireChange(box('bulk'), false);
+    fireChange(box('share'), false);
+    await flush();
+    expect(note()).toBe('Could not save. Please try again.');
+    expect(box('bulk').checked).toBe(false);
+    expect(box('share').checked).toBe(true);
+  });
+
+  it('retains a failure through another click while a second save is pending', async () => {
+    let finish!: () => void;
+    const second = new Promise<void>((resolve) => { finish = resolve; });
+    let attempt = 0;
+    const { box, note, fireChange } = mount(DEFAULT_SETTINGS, () => {
+      if (++attempt === 1) return Promise.reject(new Error('quota'));
+      return second;
+    });
+
+    fireChange(box('bulk'), false);
+    fireChange(box('share'), false);
+    await flush();
+    fireChange(box('format-html'), false);
+    finish();
+    await flush();
+    expect(note()).toBe('Could not save. Please try again.');
+
+    fireChange(box('bulk'), true);
     await flush();
     expect(note()).toBe('Saved.');
   });
