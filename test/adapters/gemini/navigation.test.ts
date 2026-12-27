@@ -323,6 +323,31 @@ describe('geminiAdapter.openConversation', () => {
     }
   });
 
+  it('waits for a remounted outgoing answer that finished during navigation', async () => {
+    vi.useFakeTimers();
+    try {
+      const outgoing = (text: string, busy: boolean) =>
+        '<div class="conversation-container" id="c_old"><user-query>outgoing</user-query>' +
+        `<model-response><div class="markdown" aria-busy="${busy}"><p>${text}</p></div></model-response></div>`;
+      const { doc, state } = installLivePage(
+        `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${outgoing('old', true)}</body>`,
+        `/app/${OTHER}`,
+      );
+      doc.querySelector('a')!.addEventListener('click', () => {
+        setPathname(state, `/app/${TARGET}`);
+        doc.body.innerHTML = outgoing('old answer completed', false) + exchange('target', 'c_new');
+        setTimeout(() => { doc.body.innerHTML = exchange('target', 'c_new'); }, 4200);
+      });
+
+      const opened = geminiAdapter.openConversation!(`https://gemini.google.com/app/${TARGET}`)
+        .then(() => Array.from(doc.querySelectorAll('user-query'), (node) => node.textContent));
+      await vi.runAllTimersAsync();
+      expect(await opened).toEqual(['target']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not resolve on a target that is still rendering its turns', async () => {
     // A changed signature is not by itself proof the target finished arriving: a page one appended
     // container — or one streamed turn — into its render is already "changed", and resolving there
