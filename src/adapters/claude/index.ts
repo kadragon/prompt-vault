@@ -1859,6 +1859,7 @@ function readTurn(el: Element): string {
  */
 function readUserContent(el: Element): string {
   const blocks: string[] = [];
+  let followsList = false;
   for (const child of Array.from(el.children)) {
     const tag = child.tagName.toLowerCase();
     // `blockToMarkdown`, not `htmlToMarkdown`: the list IS the block here, and treating it
@@ -1868,12 +1869,20 @@ function readUserContent(el: Element): string {
     // `- item` must not become a real bullet in the export.
     if (tag === 'ul' || tag === 'ol') {
       const list = blockToMarkdown(child).trim();
-      if (list) blocks.push(list);
+      if (list) {
+        blocks.push(list);
+        followsList = true;
+      }
       continue;
     }
     // Only the first paragraph starts the prompt. Later indentation is content.
     const text = (child.textContent ?? '').trimEnd();
-    if (text) blocks.push(escapeMarkdownBlock(blocks.length ? text : text.trimStart()));
+    if (!text) continue;
+    const escaped = escapeMarkdownBlock(blocks.length ? text : text.trimStart());
+    // Two or three spaces can continue the last bullet across a blank line.
+    // Four columns are already protected by escapeMarkdownBlock.
+    blocks.push(followsList ? escaped.replace(/^ (?= )/, '\u00a0') : escaped);
+    followsList = false;
   }
   if (blocks.length > 0) return blocks.join('\n\n');
   // No block children (or all empty): fall back to the container's own text so a markup
