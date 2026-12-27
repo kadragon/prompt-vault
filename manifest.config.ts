@@ -59,18 +59,19 @@ export default defineManifest({
       run_at: 'document_idle',
     },
   ],
+  // Keep queued settings writes alive when the user closes the toolbar popup.
+  background: { service_worker: 'src/settings/worker.ts', type: 'module' },
   // No `host_permissions`. Dropped 2026-07-25 by experiment, not by argument: a
   // *statically declared* content script injects on `matches` alone, and the grant only
-  // adds cross-origin fetch/cookie access from an extension context — which this
-  // extension does not have (no background service worker, no network primitives
-  // anywhere in src/, downloads via URL.createObjectURL + <a download>). A build with
+  // adds cross-origin fetch/cookie access from an extension context. The settings
+  // worker needs only storage and internal messaging. A build with
   // the grant removed was loaded unpacked and the toolbar confirmed to mount AND export
   // on chatgpt.com, claude.ai and gemini.google.com — the three hosts declared above.
   // chat.openai.com, then still declared, could not be confirmed the same way because it
   // 308-redirects; that entry has since been dropped for the reason recorded in HOSTS. Full
   // numbers in docs/live-dom-verification.md; the decision is held by
   // test/privacy/manifest-least-privilege.test.ts.
-  // `storage` is the only permission: the options page persists which toolbar icons to
+  // `storage` is the only permission: the settings worker persists which toolbar icons to
   // show in chrome.storage.sync, and the content script reads them. Export still downloads
   // via URL.createObjectURL + an `<a download>` (no permission needed); `downloads` would
   // only be added if a future ticket switches to the chrome.downloads API.

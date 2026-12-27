@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Window } from 'happy-dom';
+import manifest from '../../manifest.config';
 import { DEFAULT_SETTINGS } from '../../src/settings/store';
 
 // src/options/main.ts runs on import. Drive it over a happy-dom page and an in-memory
@@ -21,9 +22,20 @@ function bootPage(html: string, stored: unknown): { doc: Document; written: Reco
       },
     },
   });
+  type Listener = Parameters<typeof chrome.runtime.onMessage.addListener>[0];
+  let listener: Listener;
+  const url = 'chrome-extension://test/src/options/index.html';
+  const runtime = {
+    getURL: () => url,
+    onMessage: { addListener: (handler: Listener) => { listener = handler; } },
+    sendMessage: vi.fn((message: unknown) =>
+      new Promise((resolve) => listener(message, { url }, resolve)),
+    ),
+  };
   const g = globalThis as unknown as { chrome: Record<string, unknown> };
   vi.stubGlobal('chrome', {
     ...g.chrome,
+    runtime,
     storage: {
       sync: {
         get: () => (stored instanceof Error ? Promise.reject(stored) : Promise.resolve({ toolbarSettings: stored })),
@@ -40,6 +52,7 @@ function bootPage(html: string, stored: unknown): { doc: Document; written: Reco
 
 async function runEntry(): Promise<void> {
   vi.resetModules();
+  await import('../../src/settings/worker');
   await import('../../src/options/main');
 }
 
@@ -75,6 +88,18 @@ describe('options entry point', () => {
 
     await vi.waitFor(() => expect(written).toHaveLength(1));
     expect(written[0]).toEqual({ toolbarSettings: { ...DEFAULT_SETTINGS, bulk: false } });
+  });
+
+  it('hands the edit to the worker in the click handler before the popup can close', async () => {
+    expect(manifest).toHaveProperty('background.service_worker', 'src/settings/worker.ts');
+    const { doc, written } = bootPage('<main id="app"></main>', undefined);
+    await runEntry();
+    await vi.waitFor(() => expect(doc.getElementById('bulk')).not.toBeNull());
+
+    doc.getElementById('bulk')!.click();
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ key: 'bulk', value: false });
+    doc.defaultView!.close();
+    await vi.waitFor(() => expect(written).toEqual([{ toolbarSettings: { ...DEFAULT_SETTINGS, bulk: false } }]));
   });
 
   it('preserves unrelated changes saved by another options page, including older settings without share', async () => {

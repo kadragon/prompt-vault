@@ -75,16 +75,16 @@ export type ToolbarSetting = ExportFormat | 'bulk' | 'share';
  * their read/modify/write cycles and apply only the clicked control: the form may
  * have opened before another edit, or rendered defaults after a failed read.
  */
-export function saveSetting(next: ToolbarSettings, key: ToolbarSetting): Promise<ToolbarSettings> {
+export function saveSetting(key: ToolbarSetting, value: boolean): Promise<ToolbarSettings> {
   return navigator.locks.request(STORAGE_KEY, async () => {
     const stored = await loadSettings();
     if (key === 'bulk' || key === 'share') {
-      stored[key] = next[key];
+      stored[key] = value;
     } else {
       // A stale form may try to turn off the last format. Keep it enabled instead
       // of letting sanitize repair an all-off selection by enabling every format.
-      if (!next.formats[key] && !FORMAT_KEYS.some((k) => k !== key && stored.formats[k])) return stored;
-      stored.formats[key] = next.formats[key];
+      if (!value && !FORMAT_KEYS.some((k) => k !== key && stored.formats[k])) return stored;
+      stored.formats[key] = value;
     }
     await saveSettings(stored);
     return stored;
