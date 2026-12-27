@@ -200,6 +200,40 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it.each([
+    ['<strong><em>a</em>b<em>c</em></strong>', { bold: true }],
+    ['<em><strong>a</strong>b<strong>c</strong></em>', { italics: true }],
+  ])('applies only the outer style between two nested spans in %s', (html, outer) => {
+    expect(runs(md(`<p>${html}</p>`))).toEqual([
+      { text: 'a', bold: true, italics: true },
+      { text: 'b', ...outer },
+      { text: 'c', bold: true, italics: true },
+    ]);
+  });
+
+  it.each([
+    ['<em><strong>first</strong>rest</em><em>last</em>', { italics: true }],
+    ['<strong><em>first</em>rest</strong><strong>last</strong>', { bold: true }],
+  ])('keeps consecutive spans with the same outer style in %s', (html, outer) => {
+    expect(runs(md(`<p>${html}</p>`))).toEqual([
+      { text: 'first', bold: true, italics: true },
+      { text: 'rest', ...outer },
+      { text: 'last', ...outer },
+    ]);
+  });
+
+  it.each([
+    ['<em><strong>d</strong>e</em>', { italics: true }],
+    ['<strong><em>d</em>e</strong>', { bold: true }],
+  ])('ends nested emphasis before a guarded sibling that also starts nested in %s', (sibling, outer) => {
+    expect(runs(md(`<p><em><strong>a</strong>b</em>${sibling}</p>`))).toEqual([
+      { text: 'a', bold: true, italics: true },
+      { text: 'b', italics: true },
+      { text: 'd', bold: true, italics: true },
+      { text: 'e', ...outer },
+    ]);
+  });
+
   it('keeps the outer bold style when the inner italic closes against a letter', () => {
     expect(runs(md('<p><strong><em>first</em>rest</strong></p>'))).toEqual([
       { text: 'first', bold: true, italics: true },
@@ -210,6 +244,32 @@ describe('inline formatting', () => {
   it.each(['strong', 'em'])('keeps a nested %s opener after punctuation inside triple emphasis', (tag) => {
     const html = `<p><em><strong>a(<${tag}>b</${tag}>)c</strong></em></p>`;
     expect(runs(md(html))).toEqual(['a(', 'b', ')c'].map((text) => ({ text, bold: true, italics: true })));
+  });
+
+  it('keeps nested emphasis between punctuation on both sides', () => {
+    const page = '<p><strong><em>a(<em>“b”</em>)c</em></strong></p>';
+    expect(runs(md(page))).toEqual(['a(', '“b”', ')c'].map((text) => ({ text, bold: true, italics: true })));
+  });
+
+  it.each([
+    ['<strong>주의 <em>중요</em></strong>', { bold: true }],
+    ['<em>주의 <strong>중요</strong></em>', { italics: true }],
+  ])('closes both styles before a letter after %s', (html, outer) => {
+    expect(runs(md(`<p>${html}는 필수</p>`))).toEqual([
+      { text: '주의 ', ...outer },
+      { text: '중요', bold: true, italics: true },
+      { text: '는 필수' },
+    ]);
+  });
+
+  it('keeps unguarded punctuation and shared closers when italics nest in italics', () => {
+    const page = '<p><strong>Note:</strong>text <em>a <em>b</em></em></p>';
+    expect(runs(md(page))).toEqual([
+      { text: 'Note:', bold: true },
+      { text: 'text ' },
+      { text: 'a ', italics: true },
+      { text: 'b', italics: true },
+    ]);
   });
 
   it('keeps the second bold span after punctuation inside italics', () => {
@@ -283,8 +343,7 @@ describe('inline formatting', () => {
     expect(runs(markdown)).toEqual([{ text: 'a ', ...outer }, { text: 'b', ...inner }]);
   });
 
-  // Two adjacent elements with the SAME tag merge into an even-width run once the guard
-  // between them is dropped, which a width-matching closer would step over entirely.
+  // The guard keeps the closer and opener of adjacent same-style spans separate.
   it.each([
     ['<p><strong>a</strong><strong>b</strong></p>', '**a**<!-- -->**b**', { bold: true }],
     ['<p><em>a</em><em>b</em></p>', '*a*<!-- -->*b*', { italics: true }],
@@ -808,6 +867,11 @@ describe('emphasis guards', () => {
   it('finds the guard past a literal backtick that touches a code span', () => {
     const page = '<p>백틱`<code>x</code>는 <strong>“단어”</strong>를 <code>y</code></p>';
     expect(allText(render(md(page)))).toBe('백틱`x는 “단어”를 y');
+  });
+
+  it('keeps star-adjacent comments inside code literal', () => {
+    const page = '<p><code>*&lt;!-- --&gt;*</code></p><pre><code>**&lt;!-- --&gt;**</code></pre>';
+    expect(allText(render(md(page)))).toBe('*<!-- -->***<!-- -->**');
   });
 
   it('keeps an empty comment the page itself showed, in prose and in code', () => {
