@@ -2494,7 +2494,15 @@ render measured exactly one page; here it is 31 against a page size of 20, so th
 only from a settled batch the walk watched arrive. This asymmetry between the two providers is the
 kind that survives only if it is written down.
 
-**The SPA route flips before the exchange DOM swaps**, so a route match plus rendered exchanges is
+**Current navigation behavior (2026-12-27, synthetic tests only).** The original
+guard described below has since changed. Sidebar and Notebook navigation wait for
+a changed, stable exchange fingerprint on the target route. Replacing nodes alone
+does not qualify. When all ordered IDs match, at least one prompt must change,
+since a remounted outgoing answer can finish streaming during navigation. An
+unchanged view can time out even for a distinct chat. See
+`test/adapters/gemini/navigation.test.ts` for the cases exercised locally.
+
+**Historical behavior (2026-08-20).** **The SPA route flips before the exchange DOM swaps**, so a route match plus rendered exchanges is
 NOT evidence that the target opened. `openConversation` therefore accepts an unchanged message
 signature only once the rendered `div.conversation-container` nodes are different OBJECTS from the
 ones captured before the click — a browser guarantee about node replacement, which is why it needs

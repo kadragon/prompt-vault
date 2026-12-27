@@ -574,11 +574,12 @@ async function waitForOpenedConversation(
     // A partial teardown can stay still for several polls. Require new content and
     // wait for the old containers to leave, even if target rows already coexist.
     // A remounted exchange can finish streaming during the switch. Its ID
-    // survives even when both the text and the node change. A full same-ID
-    // replacement can still be recognized by changed text in a middle turn.
+    // survives even when both the text and the node change. With the same
+    // ordered IDs, look for a different prompt, not just a longer answer.
     const sameIds = current.length === outgoing.length && current.every(({ id }, i) => id === outgoing[i].id);
     const mixed = !sameIds && current.some(({ id, signature }) => id ? oldIds.has(id) : oldContent.has(signature));
-    if (mixed || current.every(({ signature }) => oldContent.has(signature)) ||
+    const samePrompts = sameIds && current.every(({ prompt }, i) => !prompt || prompt === outgoing[i].prompt);
+    if (mixed || samePrompts || current.every(({ signature }) => oldContent.has(signature)) ||
         current.some(({ node, id }) => oldNodes.get(node) === id)) {
       previous = null;
       stable = 0;
@@ -596,6 +597,7 @@ async function waitForOpenedConversation(
 function renderedExchanges() {
   return Array.from(document.querySelectorAll(selectors.exchange), (node) => ({
     node, id: node.id, signature: JSON.stringify([node.id, node.textContent]),
+    prompt: node.querySelector(selectors.userQuery)?.textContent?.trim(),
   }));
 }
 
