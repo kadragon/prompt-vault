@@ -218,6 +218,16 @@ describe('chatgptAdapter.openConversation (app-shell sidebar)', () => {
     ).rejects.toMatchObject({ name: 'ExtractionError', message: ERR_CHATGPT_OPEN_TIMED_OUT });
   });
 
+  it('accepts a new reply after a shared prompt when the message count stays the same', async () => {
+    const page = installLivePage('/c/conv-a', `${sidebar}<main>${unit('shared')}${unit('a1')}</main>`);
+    page.doc.querySelector('a')!.addEventListener('click', () => {
+      page.go('/c/conv-b', `<main>${unit('shared')}${unit('b1')}</main>`);
+    });
+
+    await chatgptAdapter.openConversation!('https://chatgpt.com/c/conv-b', { pollMs: 0, timeoutMs: 100 });
+    expect(location.pathname).toBe('/c/conv-b');
+  });
+
   it('accepts a changed window with a shared first message and a new reply', async () => {
     const page = installLivePage('/c/conv-a', `${sidebar}<main>${unit('shared')}</main>`);
     page.doc.querySelector('a')?.addEventListener('click', () => {

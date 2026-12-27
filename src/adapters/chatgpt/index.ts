@@ -384,8 +384,7 @@ async function clickAndWaitForConversation(
   timeoutMessage: string,
   { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS }: OpenConversationOptions,
 ): Promise<void> {
-  const before = renderedMessageIds();
-  const outgoing = new Set(before);
+  const outgoing = new Set(renderedMessageIds());
   anchor.click();
 
   const deadline = Date.now() + timeoutMs;
@@ -393,7 +392,6 @@ async function clickAndWaitForConversation(
     await delay(pollMs);
     if (!onTargetRoute()) continue;
     const current = renderedMessageIds();
-    if (current.length === before.length && current[0] === before[0]) continue;
     // Virtualization can drop outgoing turns, changing both the count and the first
     // ID. Wait for evidence of a new message before extracting under the target URL.
     if (current.some((id) => id !== null && !outgoing.has(id))) return;
