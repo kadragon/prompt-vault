@@ -558,7 +558,7 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
  */
 async function waitForOpenedConversation(
   isTargetRoute: (pathname: string) => boolean,
-  { exchanges: outgoing, streaming }: ReturnType<typeof snapshotOutgoing>,
+  outgoing: ReturnType<typeof snapshotOutgoing>,
   pollMs: number,
   timeoutMs: number,
 ): Promise<boolean> {
@@ -573,13 +573,14 @@ async function waitForOpenedConversation(
     const current = isTargetRoute(location.pathname) ? renderedExchanges() : [];
     // A partial teardown can stay still for several polls. Require new content and
     // wait for the old containers to leave, even if target rows already coexist.
-    // A remounted exchange can finish streaming during the switch. Its ID
-    // survives even when both the text and the node change. When the old
-    // answer was streaming, require more than just a change in its text.
+    // A pending answer can appear or finish on a replacement node. With
+    // the same IDs, only a new prompt or a change to a settled answer
+    // distinguishes the target from that remount.
     const sameIds = current.length === outgoing.length && current.every(({ id }, i) => id === outgoing[i].id);
     const mixed = !sameIds && current.some(({ id, signature }) => id ? oldIds.has(id) : oldContent.has(signature));
-    const samePrompts = streaming && sameIds && current.every(({ prompt }, i) => prompt === outgoing[i].prompt);
-    if (mixed || samePrompts || current.every(({ signature }) => oldContent.has(signature)) ||
+    const remount = sameIds && current.every(({ prompt, signature }, i) =>
+      prompt === outgoing[i].prompt && (outgoing[i].pending || signature === outgoing[i].signature));
+    if (mixed || remount || current.every(({ signature }) => oldContent.has(signature)) ||
         current.some(({ node, id }) => oldNodes.get(node) === id)) {
       previous = null;
       stable = 0;
@@ -594,7 +595,13 @@ async function waitForOpenedConversation(
 }
 
 function snapshotOutgoing() {
-  return { exchanges: renderedExchanges(), streaming: isStreaming(document) };
+  // Gemini can mount the prompt before there is even a busy marker.
+  return renderedExchanges().map((exchange) => {
+    const response = exchange.node.querySelector(selectors.modelResponse);
+    const answered = response?.querySelector(selectors.assistantMarkdown)?.textContent?.trim()
+      || response?.querySelector(selectors.generatedImage);
+    return { ...exchange, pending: !answered || isStreaming(exchange.node) };
+  });
 }
 
 /** Snapshot the exchange IDs and text before the router can mutate the nodes. */

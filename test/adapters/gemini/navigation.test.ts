@@ -323,9 +323,10 @@ describe('geminiAdapter.openConversation', () => {
     }
   });
 
-  it('accepts a different settled answer to the same prompt on replacement nodes', async () => {
+  it.each([false, true])('accepts a different settled answer to the same prompt (earlier unanswered turn: %s)', async (prior) => {
+    const history = prior ? exchange('unanswered', 'c_0') : '';
     const view = (answer: string) =>
-      '<div class="conversation-container" id="c_1"><user-query>Repeat</user-query>' +
+      history + '<div class="conversation-container" id="c_1"><user-query>Repeat</user-query>' +
       `<model-response><div class="markdown" aria-busy="false"><p>${answer}</p></div></model-response></div>`;
     const { doc, state } = installLivePage(
       `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${view('A')}</body>`,
@@ -339,19 +340,29 @@ describe('geminiAdapter.openConversation', () => {
     expect(doc.querySelector('model-response')!.textContent).toBe('B');
   });
 
-  it.each([true, false])('waits for a remounted outgoing answer (target already present: %s)', async (mixed) => {
+  it.each([
+    { response: 'streaming', mixed: true },
+    { response: 'streaming', mixed: false },
+    { response: 'missing', mixed: false },
+    { response: 'empty', mixed: false },
+  ] as const)('waits for a remounted outgoing answer (target already present: $mixed, $response)', async ({ response, mixed }) => {
     vi.useFakeTimers();
     try {
-      const outgoing = (text: string, busy: boolean) =>
-        '<div class="conversation-container" id="c_old"><user-query>outgoing</user-query>' +
-        `<model-response><div class="markdown" aria-busy="${busy}"><p>${text}</p></div></model-response></div>`;
+      const outgoing = (answer: string) =>
+        '<div class="conversation-container" id="c_old"><user-query>outgoing</user-query>' + answer + '</div>';
+      const initial = {
+        streaming: '<model-response><div class="markdown" aria-busy="true"><p>old</p></div></model-response>',
+        missing: '',
+        empty: '<model-response></model-response>',
+      };
       const { doc, state } = installLivePage(
-        `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${outgoing('old', true)}</body>`,
+        `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${outgoing(initial[response])}</body>`,
         `/app/${OTHER}`,
       );
       doc.querySelector('a')!.addEventListener('click', () => {
         setPathname(state, `/app/${TARGET}`);
-        doc.body.innerHTML = outgoing('old answer completed', false) + (mixed ? exchange('target', 'c_new') : '');
+        const completed = '<model-response><div class="markdown" aria-busy="false"><p>old answer completed</p></div></model-response>';
+        doc.body.innerHTML = outgoing(completed) + (mixed ? exchange('target', 'c_new') : '');
         setTimeout(() => { doc.body.innerHTML = exchange('target', 'c_new'); }, 4200);
       });
 
