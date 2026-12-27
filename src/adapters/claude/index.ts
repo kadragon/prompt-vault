@@ -317,8 +317,13 @@ function requireSidebar(root: ParentNode = document): Element {
  * table it is; deciding it there needs only the absence of any conversation link.
  */
 function resolveProjectTable(root: ParentNode = document): Element | null {
-  const tables = Array.from(root.querySelectorAll(selectors.projectTable));
-  return tables.find((table) => table.querySelector(selectors.projectConversationLink)) ?? tables[0] ?? null;
+  return resolveListTable(root, selectors.projectTable, selectors.projectConversationLink);
+}
+
+function resolveListTable(root: ParentNode, tableSelector: string, linkSelector: string): Element | null {
+  // history.back() can restore the list URL before the previous answer disappears.
+  const tables = Array.from(root.querySelectorAll(tableSelector)).filter((table) => !table.closest(selectors.turn));
+  return tables.find((table) => table.querySelector(linkSelector)) ?? tables[0] ?? null;
 }
 
 /**
@@ -720,8 +725,7 @@ async function openProjectHome(homeUrl: string, opts: OpenConversationOptions = 
  * visible failure instead of an empty one.
  */
 function resolveRecentsTable(root: ParentNode = document): Element | null {
-  const tables = Array.from(root.querySelectorAll(selectors.recentsTable));
-  return tables.find((table) => table.querySelector(selectors.recentsConversationLink)) ?? tables[0] ?? null;
+  return resolveListTable(root, selectors.recentsTable, selectors.recentsConversationLink);
 }
 
 /**

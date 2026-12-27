@@ -367,6 +367,33 @@ describe('Claude navigation openers', () => {
     expect(doc.querySelector('.standard-markdown')?.textContent).toBe('late target');
   });
 
+  it.each([
+    [PROJECT_HOME_PATH, claudeAdapter.openProjectConversation!],
+    ['/chats', claudeAdapter.openRecentsConversation!],
+  ] as const)('ignores an outgoing answer table while returning to %s', async (path, open) => {
+    vi.useFakeTimers();
+    const { doc, state, backs } = installProjectPage(
+      '<body><main><div class="standard-markdown"><table><tbody><tr><td>data</td></tr></tbody></table></div></main></body>',
+    );
+    setPathname(state, '/chat/previous');
+    backs.onBack = () => {
+      setPathname(state, path);
+      setTimeout(() => {
+        doc.body.innerHTML = LISTED_TABLE;
+        doc.querySelector('a')!.addEventListener('click', () => {
+          setPathname(state, '/chat/listed');
+          doc.body.innerHTML = OPEN_TURN;
+        });
+      }, 400);
+    };
+
+    const opened = open('https://claude.ai/chat/listed').catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await opened).toBeUndefined();
+    expect(state.pathname).toBe('/chat/listed');
+    expect(backs.count).toBe(1);
+  });
+
   it('returns to the project home by route, not by the presence of a table', async () => {
     // An assistant markdown table also matches `main table`, so a chat page that renders one
     // must still count as "left the project home" and trigger the return.
