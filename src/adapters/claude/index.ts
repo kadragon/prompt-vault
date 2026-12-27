@@ -1859,11 +1859,14 @@ function readUserContent(el: Element): string {
     // A non-list block is read as literal text, so it is escaped at the source: the
     // `Message.content` contract is Markdown, and a paragraph the user typed as
     // `- item` must not become a real bullet in the export.
-    const text =
-      tag === 'ul' || tag === 'ol'
-        ? blockToMarkdown(child)
-        : escapeMarkdownBlock((child.textContent ?? '').trim());
-    if (text.trim()) blocks.push(text.trim());
+    if (tag === 'ul' || tag === 'ol') {
+      const list = blockToMarkdown(child).trim();
+      if (list) blocks.push(list);
+      continue;
+    }
+    // Only the first paragraph starts the prompt. Later indentation is content.
+    const text = (child.textContent ?? '').trimEnd();
+    if (text) blocks.push(escapeMarkdownBlock(blocks.length ? text : text.trimStart()));
   }
   if (blocks.length > 0) return blocks.join('\n\n');
   // No block children (or all empty): fall back to the container's own text so a markup
