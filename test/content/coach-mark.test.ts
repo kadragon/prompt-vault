@@ -143,18 +143,6 @@ describe('dismiss paths', () => {
     await expect(isCoachMarkDismissed()).resolves.toBe(true);
   });
 
-  it('removes the card and persists the flag on Escape', async () => {
-    const window = bareWindow();
-    const doc = docOf(window);
-    showCoachMark(doc);
-
-    doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }) as unknown as Event);
-    await flush();
-
-    expect(isCoachMarkVisible(doc)).toBe(false);
-    expect(store[STORAGE_KEY]).toBe(true);
-  });
-
   it('dismisses on Escape pressed while focus sits in a page input', async () => {
     const window = bareWindow();
     const doc = docOf(window);

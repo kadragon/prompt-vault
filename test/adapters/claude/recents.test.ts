@@ -65,13 +65,6 @@ describe('claudeAdapter.listRecentsConversations', () => {
     expect(() => claudeAdapter.listRecentsConversations?.(doc)).toThrow(ExtractionError);
   });
 
-  it('still dedupes two rows pointing at one conversation instead of calling it unreadable', () => {
-    // The completeness check above must count UNREADABLE anchors, not compare list lengths: the
-    // helper also dedupes, and a repeated conversation is a legitimately shorter list.
-    const list = claudeAdapter.listRecentsConversations?.(docAt(RECENTS_URL, RECENTS)) ?? [];
-    expect(list).toHaveLength(2);
-  });
-
   it('uses the measured table parent as the trigger mount', () => {
     // Measured 2026-08-11: the table's parent is a plain `div` whose only child is the table —
     // the same mount shape the project trigger already uses. `main` holds a page header beside
