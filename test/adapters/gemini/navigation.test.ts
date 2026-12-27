@@ -298,7 +298,7 @@ describe('geminiAdapter.openConversation', () => {
     }
   });
 
-  it.each(['shrinking', 'remounted subset', 'mixed'])('waits out a %s view containing outgoing exchanges', async (view) => {
+  it.each(['shrinking', 'remounted subset', 'mixed', 'remounted mixed'])('waits out a %s view containing outgoing exchanges', async (view) => {
     vi.useFakeTimers();
     try {
       const { doc, state } = installLivePage(
@@ -309,8 +309,8 @@ describe('geminiAdapter.openConversation', () => {
       doc.querySelector('a')!.addEventListener('click', () => {
         setPathname(state, `/app/${TARGET}`);
         doc.getElementById('c_first')!.remove();
-        if (view === 'remounted subset') doc.body.innerHTML = exchange('outgoing', 'c_old');
-        if (view === 'mixed') doc.body.insertAdjacentHTML('beforeend', exchange('target', 'c_new'));
+        if (view.startsWith('remounted')) doc.body.innerHTML = exchange('outgoing', 'c_old');
+        if (view.endsWith('mixed')) doc.body.insertAdjacentHTML('beforeend', exchange('target', 'c_new'));
         setTimeout(() => { doc.body.innerHTML = exchange('target', 'c_new'); }, 4200);
       });
 

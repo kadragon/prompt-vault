@@ -572,7 +572,11 @@ async function waitForOpenedConversation(
     const current = isTargetRoute(location.pathname) ? renderedExchanges() : [];
     // A partial teardown can stay still for several polls. Require new content and
     // wait for the old containers to leave, even if target rows already coexist.
-    if (current.every(({ signature }) => oldContent.has(signature)) ||
+    // A remount can also retain old exchanges. Allow matching content only
+    // for a full same-ID replacement with changed text (e.g. a middle reply).
+    const sameIds = current.length === outgoing.length && current.every(({ id }, i) => id === outgoing[i].id);
+    const overlap = current.filter(({ signature }) => oldContent.has(signature)).length;
+    if (overlap === current.length || (overlap > 0 && !sameIds) ||
         current.some(({ node, id }) => oldIds.get(node) === id)) {
       previous = null;
       stable = 0;
