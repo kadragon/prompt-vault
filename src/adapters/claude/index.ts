@@ -560,11 +560,11 @@ async function waitForOpenedConversation(
     await delay(pollMs);
     const turns = sameConversationPath(location.pathname, `/chat/${id}`) ? renderedTurns() : [];
     const changed = turns.filter(({ node, text }) => before.get(node) !== text);
-    if (changed.length && changed.length === turns.length) return true;
     const answersReplaced = turns.every(({ node, text }) => {
       const old = before.get(node);
       return roleOf(node) === 'user' || old === undefined || (text !== old && !(old && text?.startsWith(old)));
     });
+    if (changed.length && changed.length === turns.length && answersReplaced) return true;
     const same = turns.length === previous.length && turns.every(
       ({ node, text }, i) => node === previous[i].node && text === previous[i].text,
     );

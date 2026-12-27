@@ -264,6 +264,28 @@ describe('Claude navigation openers', () => {
     await opened;
   });
 
+  it('waits for a growing outgoing answer after an attachment-only prompt', async () => {
+    vi.useFakeTimers();
+    // The attachment row has no user-message, so the answer is the only observed turn.
+    const { doc, state } = installLivePage(
+      `<body><aside>${LISTED_LINK}</aside>` +
+        '<div data-index="0"><div data-testid="action-bar-edit"></div><button><img alt="old.pdf"></button></div>' +
+        '<div data-index="1" data-is-streaming="true"><div class="standard-markdown">old</div></div></body>',
+      '/chat/current',
+    );
+    doc.querySelector('a')!.addEventListener('click', () => {
+      setPathname(state, '/chat/listed');
+      doc.querySelector('.standard-markdown')!.textContent = 'old answer completed';
+      doc.querySelector('[data-is-streaming]')!.setAttribute('data-is-streaming', 'false');
+      setTimeout(() => { doc.body.innerHTML = '<div class="standard-markdown">target</div>'; }, 1200);
+    });
+
+    const opened = claudeAdapter.openConversation!('https://claude.ai/chat/listed')
+      .then(() => doc.querySelector('.standard-markdown')!.textContent);
+    await vi.runAllTimersAsync();
+    expect(await opened).toBe('target');
+  });
+
   it('waits for the outgoing answer when the prompt changes first', async () => {
     vi.useFakeTimers();
     const { doc, state } = installLivePage(
