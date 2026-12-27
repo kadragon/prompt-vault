@@ -11,7 +11,7 @@
 // (AGENTS.md #3) bans the alternative — one adapter importing another's module. Nothing
 // here may reference a provider-specific selector, class, or attribute.
 
-import { delimiterRuns, EMPHASIS_GUARD, escapeMarkdownText, needsEmphasisGuard } from './markdown-escape';
+import { delimiterRuns, EMPHASIS_GUARD, escapeClosingHashes, escapeMarkdownText, needsEmphasisGuard } from './markdown-escape';
 
 /** Serialize a prose *container* — its block children become the Markdown blocks. */
 export function htmlToMarkdown(root: Element): string {
@@ -65,7 +65,7 @@ function serializeBlockElement(el: Element, quoted: boolean): string {
       // `serializeTableCell` gives its inline-only context. Emitting the break split
       // the heading into a heading plus a stray paragraph, and tore any emphasis
       // spanning it in half, leaving `**` visible.
-      return '#'.repeat(Number(tag[1])) + ' ' + serializeInline(el).replace(/\n+/g, ' ').trim();
+      return '#'.repeat(Number(tag[1])) + ' ' + escapeClosingHashes(serializeInline(el).replace(/\n+/g, ' ').trim());
     case 'p':
       return normalizeProse(serializeInline(el), quoted);
     case 'pre':

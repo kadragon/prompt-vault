@@ -164,6 +164,11 @@ export function escapeMarkdownBlock(text: string): string {
     .join('\n');
 }
 
+/** A space-separated final run of hashes would close the ATX heading and disappear. */
+export function escapeClosingHashes(heading: string): string {
+  return heading.replace(/([ \t])(#+)$/, '$1\\$2');
+}
+
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 
 function escapeBlockLine(line: string): string {

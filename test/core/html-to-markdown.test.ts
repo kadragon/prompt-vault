@@ -64,6 +64,11 @@ describe('htmlToMarkdown', () => {
     expect(md('<h2>Title</h2>')).toBe('## Title');
   });
 
+  it('preserves literal hashes at the end of a heading', () => {
+    expect(md('<h3>Use <code>#</code> or ##</h3>')).toBe('### Use `#` or \\##');
+    expect(md('<h3>C#</h3><p>Text #</p>')).toBe('### C#\n\nText #');
+  });
+
   it('renders unordered lists', () => {
     expect(md('<ul><li>one</li><li>two</li></ul>')).toBe('- one\n- two');
   });
