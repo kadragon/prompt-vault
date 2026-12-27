@@ -524,6 +524,15 @@ describe('Claude navigation openers', () => {
     }
   });
 
+  it.each([PROJECT_HOME_PATH, '/chat/previous'])('recognizes a normalized project return from %s', async (start) => {
+    const { state, backs } = installProjectPage(`<body>${LISTED_TABLE}</body>`);
+    setPathname(state, start);
+    backs.onBack = () => setPathname(state, PROJECT_HOME_PATH);
+
+    await claudeAdapter.openProjectHome!(`https://claude.ai${PROJECT_HOME_PATH}/`, { pollMs: 1, timeoutMs: 100 });
+    expect(backs.count).toBe(start === PROJECT_HOME_PATH ? 0 : 1);
+  });
+
   it('waits out a hydrating project home instead of navigating away from it', async () => {
     // Already on the home route: firing `back()` here pops to the previous `/chat/<id>` entry
     // and the wait below would then poll for a home the call itself just abandoned.

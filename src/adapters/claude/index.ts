@@ -684,7 +684,7 @@ async function returnToProjectHome(homeUrl: string | null, pollMs: number, timeo
   }
   const homePath = new URL(homeUrl, location.origin).pathname;
   const result = await rewindToList(
-    () => currentPageUrlPath() === homePath,
+    () => sameConversationPath(currentPageUrlPath(), homePath),
     () => resolveProjectTable(document) !== null,
     pollMs,
     timeoutMs,
@@ -697,9 +697,9 @@ async function returnToProjectHome(homeUrl: string | null, pollMs: number, timeo
 async function openProjectHome(homeUrl: string, opts: OpenConversationOptions = {}): Promise<void> {
   const { pollMs = OPEN_POLL_MS, timeoutMs = OPEN_TIMEOUT_MS } = opts;
   const targetPath = new URL(homeUrl, location.origin).pathname;
-  if (location.pathname === targetPath && resolveProjectTable(document)) return;
+  if (sameConversationPath(location.pathname, targetPath) && resolveProjectTable(document)) return;
   await returnToProjectHome(homeUrl, pollMs, timeoutMs);
-  if (location.pathname !== targetPath) {
+  if (!sameConversationPath(location.pathname, targetPath)) {
     throw new ExtractionError(ERR_CLAUDE_PROJECT_HOME_MISMATCH);
   }
 }
