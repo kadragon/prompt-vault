@@ -626,14 +626,19 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
       if (!/[^*]/.test(body)) return null;
       return { body, end: i + width, marks: EMPHASIS_MARKS[width] };
     }
-    // In ***first* rest** or ***first** rest*, only the inner span ends
-    // here. Leave its opener and closer in the body for the recursive render.
-    if (run === 3 && width === 3 && !/\s/.test(text[i - 1])) {
-      width -= closing;
-      i += closing;
-      continue;
-    }
     const nested = matchEmphasis(text, i);
+    // Prefer a complete nested span, e.g. the bold word in ***a(**b**)c***.
+    // Otherwise a shorter closer in ***first* rest** or ***first** rest*
+    // ends only the inner span. Keep that pair in the body for renderRuns.
+    if (run === 3 && width === 3 && !/\s/.test(text[i - 1])) {
+      // In ***first*rest**, the apparent *rest* takes half the ** closer.
+      const halfCloser = nested && closing === 1 && text[nested.end] === '*' && text[nested.end + 1] !== '*';
+      if (!nested || halfCloser) {
+        width -= closing;
+        i += closing;
+        continue;
+      }
+    }
     i = nested ? nested.end : i + closing;
   }
   return null;

@@ -200,6 +200,18 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it('keeps the outer bold style when the inner italic closes against a letter', () => {
+    expect(runs(md('<p><strong><em>first</em>rest</strong></p>'))).toEqual([
+      { text: 'first', bold: true, italics: true },
+      { text: 'rest', bold: true },
+    ]);
+  });
+
+  it.each(['strong', 'em'])('keeps a nested %s opener after punctuation inside triple emphasis', (tag) => {
+    const html = `<p><em><strong>a(<${tag}>b</${tag}>)c</strong></em></p>`;
+    expect(runs(md(html))).toEqual(['a(', 'b', ')c'].map((text) => ({ text, bold: true, italics: true })));
+  });
+
   it('renders a ***both*** run as bold and italic, with no stray asterisk', () => {
     const markdown = md('<p><strong><em>x</em></strong></p>');
     expect(markdown).toBe('***x***');
