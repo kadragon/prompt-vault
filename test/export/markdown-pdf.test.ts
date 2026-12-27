@@ -234,6 +234,26 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it('ends shared-opening italics before plain text and a later bold span', () => {
+    const html = '<p><em><strong>첫</strong>째</em>와<strong>둘째</strong></p>';
+    expect(runs(md(html))).toEqual([
+      { text: '첫', bold: true, italics: true },
+      { text: '째', italics: true },
+      { text: '와' },
+      { text: '둘째', bold: true },
+    ]);
+  });
+
+  it('ends shared-opening bold before plain text and a later nested span', () => {
+    const html = '<p><strong><em>첫</em>째</strong>와<em><strong>둘째</strong></em></p>';
+    expect(runs(md(html))).toEqual([
+      { text: '첫', bold: true, italics: true },
+      { text: '째', bold: true },
+      { text: '와' },
+      { text: '둘째', bold: true, italics: true },
+    ]);
+  });
+
   it('keeps the outer bold style when the inner italic closes against a letter', () => {
     expect(runs(md('<p><strong><em>first</em>rest</strong></p>'))).toEqual([
       { text: 'first', bold: true, italics: true },
