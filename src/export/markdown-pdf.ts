@@ -580,7 +580,7 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
   // Runs past three carry no additional meaning here — redundantly nested identical
   // tags (`<strong>a<strong>b</strong></strong>` → `**a**b****`) serialize to
   // ambiguous Markdown that no reading recovers, so the extra delimiters stay text.
-  const width = Math.min(run, 3);
+  let width = Math.min(run, 3);
   const bodyStart = at + width;
   if (bodyStart >= text.length || /\s/.test(text[bodyStart])) return null;
 
@@ -618,8 +618,17 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
     }
     let closing = 0;
     while (text[i + closing] === '*') closing++;
+    // After the initial bold span ends, another ** can open bold inside
+    // the same italics, as in ***Note** (**b**) c*. Keep that pair together.
+    if (run === 3 && width === 1 && closing === 2) {
+      const bold = matchEmphasis(text, i);
+      if (bold) {
+        i = bold.end;
+        continue;
+      }
+    }
     if (closing >= width && !/\s/.test(text[i - 1])) {
-      const body = text.slice(bodyStart, i);
+      const body = text.slice(at + width, i);
       // A body of nothing but asterisks is not emphasis, it is an ASCII divider the
       // page showed (`**********`, which the escaper protects only at its first
       // character). Pairing there silently ate most of the line.
@@ -627,6 +636,19 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
       return { body, end: i + width, marks: EMPHASIS_MARKS[width] };
     }
     const nested = matchEmphasis(text, i);
+    // Prefer a complete nested span, e.g. the bold word in ***a(**b**)c***.
+    // Otherwise a shorter closer in ***first* rest** or ***first** rest*
+    // ends only the inner span. Keep that pair in the body for renderRuns.
+    if (run === 3 && width === 3 && !/\s/.test(text[i - 1])) {
+      // In ***x**y***z**, reading **y** as nested leaves just one star
+      // for a triple opener. The run after y closes italics and opens bold.
+      const partialCloser = nested && text[nested.end] === '*' && !text.startsWith('***', nested.end);
+      if (!nested || partialCloser) {
+        width -= closing;
+        i += closing;
+        continue;
+      }
+    }
     i = nested ? nested.end : i + closing;
   }
   return null;

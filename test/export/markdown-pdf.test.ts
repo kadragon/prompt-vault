@@ -188,6 +188,51 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it.each([
+    ['<strong><em>first</em> rest</strong>', { bold: true }],
+    ['<em><strong>first</strong> rest</em>', { italics: true }],
+  ])('splits a shared opening run in %s when only the inner emphasis ends', (html, outer) => {
+    expect(runs(md(`<p>${html} and <em>next</em></p>`))).toEqual([
+      { text: 'first', bold: true, italics: true },
+      { text: ' rest', ...outer },
+      { text: ' and ' },
+      { text: 'next', italics: true },
+    ]);
+  });
+
+  it('keeps the outer bold style when the inner italic closes against a letter', () => {
+    expect(runs(md('<p><strong><em>first</em>rest</strong></p>'))).toEqual([
+      { text: 'first', bold: true, italics: true },
+      { text: 'rest', bold: true },
+    ]);
+  });
+
+  it.each(['strong', 'em'])('keeps a nested %s opener after punctuation inside triple emphasis', (tag) => {
+    const html = `<p><em><strong>a(<${tag}>b</${tag}>)c</strong></em></p>`;
+    expect(runs(md(html))).toEqual(['a(', 'b', ')c'].map((text) => ({ text, bold: true, italics: true })));
+  });
+
+  it('keeps the second bold span after punctuation inside italics', () => {
+    const html = '<p><em><strong>Note</strong> (<strong>b</strong>) c</em></p>';
+    expect(runs(md(html))).toEqual([
+      { text: 'Note', bold: true, italics: true },
+      { text: ' (', italics: true },
+      { text: 'b', bold: true, italics: true },
+      { text: ') c', italics: true },
+    ]);
+  });
+
+  it.each([
+    ['<em><strong>x</strong>y</em><strong>z</strong>', { italics: true }, { bold: true }],
+    ['<strong><em>x</em>y</strong><em>z</em>', { bold: true }, { italics: true }],
+  ])('ends the outer span before its adjacent sibling in %s', (html, outer, sibling) => {
+    expect(runs(md(`<p>${html}</p>`))).toEqual([
+      { text: 'x', bold: true, italics: true },
+      { text: 'y', ...outer },
+      { text: 'z', ...sibling },
+    ]);
+  });
+
   it('renders a ***both*** run as bold and italic, with no stray asterisk', () => {
     const markdown = md('<p><strong><em>x</em></strong></p>');
     expect(markdown).toBe('***x***');

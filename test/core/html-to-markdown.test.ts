@@ -55,8 +55,18 @@ describe('htmlToMarkdown', () => {
       .toBe('Use \\<div> `<pre>`\n\n---');
   });
 
+  it('keeps a line of equals signs after a break from becoming a Setext heading', () => {
+    expect(md('<p>before<br>===<br>after</p>')).toBe('before\n\\===\nafter');
+    expect(md('<p>before<br>=== after<br><code>===</code></p>')).toBe('before\n=== after\n`===`');
+  });
+
   it('renders headings by level', () => {
     expect(md('<h2>Title</h2>')).toBe('## Title');
+  });
+
+  it('preserves literal hashes at the end of a heading', () => {
+    expect(md('<h3>Use <code>#</code> or ##</h3>')).toBe('### Use `#` or \\##');
+    expect(md('<h3>C#</h3><p>Text #</p>')).toBe('### C#\n\nText #');
   });
 
   it('renders unordered lists', () => {
@@ -80,6 +90,13 @@ describe('htmlToMarkdown', () => {
     const code = 'print(len("""a\n\n\nb"""))';
     const html = '<p>before<br><br><br>after</p><pre><code class="language-python">' + code + '</code></pre>';
     expect(md(html)).toBe('before\n\nafter\n\n```python\n' + code + '\n```');
+  });
+
+  it('retains trailing blank lines inside a fence without adding another line break', () => {
+    const fence = '```';
+    const block = (body: string) => md(`<pre><code class="language-text">${body}</code></pre>`);
+    expect(block('alpha\n\n\n')).toBe(`${fence}text\nalpha\n\n\n${fence}`);
+    expect(block('alpha\n')).toBe(block('alpha'));
   });
 
   it('keeps every quoted break and collapses unquoted breaks in list items', () => {

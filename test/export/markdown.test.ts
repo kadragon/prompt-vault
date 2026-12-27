@@ -57,6 +57,10 @@ describe('toMarkdown', () => {
     expect(toMarkdown(conversation({ title: '[x](y)', messages: [] }))).toBe('# \\[x\\](y)\n');
   });
 
+  it('keeps trailing hashes in the title visible in an ATX heading', () => {
+    expect(toMarkdown(conversation({ title: 'Symbol ###', messages: [] }))).toBe('# Symbol \\###\n');
+  });
+
   it('leaves already-Markdown message content unescaped', () => {
     const content = '# a real heading in content\n\n- a real bullet';
     const md = toMarkdown(conversation({ messages: [{ role: 'assistant', content }] }));

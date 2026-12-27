@@ -6,7 +6,7 @@
 // Conversation yields the same bytes (no timestamp, Date, or randomness here).
 
 import type { Conversation, Role } from '../core/conversation';
-import { escapeMarkdownText } from '../core/markdown-escape';
+import { escapeClosingHashes, escapeMarkdownText } from '../core/markdown-escape';
 import { buildExportFilename } from './filename';
 
 // Human-readable section heading per role. Kept exhaustive over Role so a new
@@ -20,7 +20,8 @@ const ROLE_HEADING: Record<Role, string> = {
 /** Compose a Conversation into one Markdown document. Deterministic. */
 export function toMarkdown(conversation: Conversation): string {
   // The title is the content of a `# ` heading line, so escape it as line-start text.
-  const blocks: string[] = [`# ${escapeMarkdownText(stripNewlines(conversation.title), true)}`];
+  const title = escapeMarkdownText(stripNewlines(conversation.title), true);
+  const blocks: string[] = [`# ${escapeClosingHashes(title)}`];
   for (const message of conversation.messages) {
     blocks.push(`${ROLE_HEADING[message.role]}\n\n${message.content.trim()}`);
   }
