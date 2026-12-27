@@ -60,6 +60,9 @@ export function setToolbarSettings(settings: ToolbarSettings): boolean {
 // located for removal / re-injection.
 export const CONTAINER_ID = 'prompt-vault-download-buttons';
 
+// Reserve the top layer for modals even when a settings change appends a new toolbar.
+const OVERLAY_Z_INDEX = '2147483646';
+
 // Export formats offered by the toolbar, in display order. The format union itself
 // is owned by the headless saver (src/content/save-conversation.ts) so the UI and the
 // bulk driver share one type.
@@ -271,7 +274,7 @@ export function createButtons(
       position: 'fixed',
       bottom: '12px',
       right: '12px',
-      zIndex: '2147483647',
+      zIndex: OVERLAY_Z_INDEX,
       display: 'flex',
       gap: '6px',
     });
@@ -389,7 +392,7 @@ function createBulkTrigger(
       position: 'fixed',
       bottom: '12px',
       right: '12px',
-      zIndex: '2147483647',
+      zIndex: OVERLAY_Z_INDEX,
       display: 'flex',
     });
     Object.assign(button.style, {
