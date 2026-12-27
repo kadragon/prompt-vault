@@ -212,6 +212,16 @@ describe('inline formatting', () => {
     expect(runs(md(html))).toEqual(['a(', 'b', ')c'].map((text) => ({ text, bold: true, italics: true })));
   });
 
+  it('keeps the second bold span after punctuation inside italics', () => {
+    const html = '<p><em><strong>Note</strong> (<strong>b</strong>) c</em></p>';
+    expect(runs(md(html))).toEqual([
+      { text: 'Note', bold: true, italics: true },
+      { text: ' (', italics: true },
+      { text: 'b', bold: true, italics: true },
+      { text: ') c', italics: true },
+    ]);
+  });
+
   it('renders a ***both*** run as bold and italic, with no stray asterisk', () => {
     const markdown = md('<p><strong><em>x</em></strong></p>');
     expect(markdown).toBe('***x***');

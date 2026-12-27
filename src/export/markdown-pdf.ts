@@ -618,6 +618,15 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
     }
     let closing = 0;
     while (text[i + closing] === '*') closing++;
+    // After the initial bold span ends, another ** can open bold inside
+    // the same italics, as in ***Note** (**b**) c*. Keep that pair together.
+    if (run === 3 && width === 1 && closing === 2) {
+      const bold = matchEmphasis(text, i);
+      if (bold) {
+        i = bold.end;
+        continue;
+      }
+    }
     if (closing >= width && !/\s/.test(text[i - 1])) {
       const body = text.slice(at + width, i);
       // A body of nothing but asterisks is not emphasis, it is an ASCII divider the
