@@ -19,3 +19,11 @@ it('counts UTF-8, envelope and metadata at the 20 MiB boundary', () => {
     status: 'partial', items: [{ included: false, reason: 'size_limit' }],
   });
 });
+
+it('keeps whole characters when shortening selection titles in a partial bundle', () => {
+  const prefix = 'x'.repeat(1022);
+  const bundle = createJsonBundle([{ title: prefix + '😀 extra' }, { title: prefix + 'y😀' }]);
+  expect(JSON.parse(bundle.serialize())).toMatchObject({
+    items: [{ title: prefix + '😀' }, { title: prefix + 'y' }],
+  });
+});
