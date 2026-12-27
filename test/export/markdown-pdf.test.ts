@@ -246,6 +246,32 @@ describe('inline formatting', () => {
     expect(runs(md(html))).toEqual(['a(', 'b', ')c'].map((text) => ({ text, bold: true, italics: true })));
   });
 
+  it('keeps nested emphasis between punctuation on both sides', () => {
+    const page = '<p><strong><em>a(<em>“b”</em>)c</em></strong></p>';
+    expect(runs(md(page))).toEqual(['a(', '“b”', ')c'].map((text) => ({ text, bold: true, italics: true })));
+  });
+
+  it.each([
+    ['<strong>주의 <em>중요</em></strong>', { bold: true }],
+    ['<em>주의 <strong>중요</strong></em>', { italics: true }],
+  ])('closes both styles before a letter after %s', (html, outer) => {
+    expect(runs(md(`<p>${html}는 필수</p>`))).toEqual([
+      { text: '주의 ', ...outer },
+      { text: '중요', bold: true, italics: true },
+      { text: '는 필수' },
+    ]);
+  });
+
+  it('keeps unguarded punctuation and shared closers when italics nest in italics', () => {
+    const page = '<p><strong>Note:</strong>text <em>a <em>b</em></em></p>';
+    expect(runs(md(page))).toEqual([
+      { text: 'Note:', bold: true },
+      { text: 'text ' },
+      { text: 'a ', italics: true },
+      { text: 'b', italics: true },
+    ]);
+  });
+
   it('keeps the second bold span after punctuation inside italics', () => {
     const html = '<p><em><strong>Note</strong> (<strong>b</strong>) c</em></p>';
     expect(runs(md(html))).toEqual([

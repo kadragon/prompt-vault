@@ -582,8 +582,7 @@ interface Emphasis {
  * so refusing to pair across it left `**` on the page. Blank lines end the
  * paragraph upstream of here, so this cannot pair across blocks.
  *
- * Whitespace inside an edge keeps prose like `2 * 3 * 4` literal. Punctuation
- * distinguishes an inner opener from a shorter closer in a shared span.
+ * Whitespace inside an edge keeps prose like `2 * 3 * 4` literal.
  */
 function matchEmphasis(text: string, at: number): Emphasis | null {
   let run = 0;
@@ -595,9 +594,6 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
   const bodyStart = at + width;
   if (bodyStart >= text.length || /\s/.test(text[bodyStart])) return null;
 
-  // A guard separates adjacent spans of the same style. Only mixed styles
-  // share a closer and opener (`**a***b*`), so a double star inside italics
-  // opens bold, even after punctuation. Skip nested spans as a unit.
   let i = bodyStart;
   while (i < text.length) {
     if (text[i] === '\\') {
@@ -619,12 +615,15 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
     }
     let closing = 0;
     while (text[i + closing] === '*') closing++;
-    // A right-flanking run can close here. In `***a(**b**)c***` the first
-    // ** follows punctuation and precedes a letter, so it can only open.
-    const before = text[i - 1];
-    const after = text[i + closing] ?? ' ';
-    const canClose = !/\s/.test(before) && (!/[\p{P}\p{S}]/u.test(before) || /[\s\p{P}\p{S}]/u.test(after));
-    if (canClose && (closing === width || closing >= 3)) {
+    const canClose = !/\s/.test(text[i - 1]);
+    // Equal widths pair directly. A triple run can also close one span
+    // and open its sibling (`**a***b*`). Otherwise prefer a nested span,
+    // unless the guard marks the end of this one. Looking beyond that
+    // boundary can steal a closer from the next sibling.
+    const boundary = canClose && text.startsWith(EMPHASIS_GUARD, i + closing);
+    const closesHere = canClose && (closing === width || closing >= 3);
+    const nested = closesHere || boundary ? null : matchEmphasis(text, i);
+    if (!nested && canClose && closing >= width) {
       const body = text.slice(at + width, i);
       // A body of nothing but asterisks is not emphasis, it is an ASCII divider the
       // page showed (`**********`, which the escaper protects only at its first
@@ -632,14 +631,18 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
       if (!/[^*]/.test(body)) return null;
       return { body, end: i + width, marks: EMPHASIS_MARKS[width] };
     }
-    // A shorter closer ends just the inner style of a shared opener.
-    // Keep its pair in the body instead of searching into the next sibling.
+    // Keep complete nested spans, as in `***a(*“b”*)c***`. A shorter closer
+    // instead ends just the inner style when there is no such span or its
+    // apparent closer belongs to a mixed junction (`***x**y***z**`).
     if (canClose && width === 3) {
-      width -= closing;
-      i += closing;
-      continue;
+      const partialCloser = nested && text[nested.end] === '*' && !text.startsWith('***', nested.end);
+      if (!nested || partialCloser) {
+        width -= closing;
+        i += closing;
+        continue;
+      }
     }
-    const nested = matchEmphasis(text, i);
+    if (boundary) return null;
     i = nested ? nested.end : i + closing;
   }
   return null;
