@@ -234,6 +234,16 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it.each([
+    ['strong', 'em'],
+    ['em', 'strong'],
+  ])('keeps complete %s and %s pairs inside triple emphasis', (outer, inner) => {
+    const html = `<p><strong><em>a(<${outer}>“b”<${inner}>c</${inner}>“d”</${outer}>)e</em></strong></p>`;
+    expect(runs(md(html))).toEqual(['a(', '“b”', 'c', '“d”', ')e'].map((text) => ({
+      text, bold: true, italics: true,
+    })));
+  });
+
   it('ends shared-opening italics before plain text and a later bold span', () => {
     const html = '<p><em><strong>첫</strong>째</em>와<strong>둘째</strong></p>';
     expect(runs(md(html))).toEqual([
@@ -241,6 +251,17 @@ describe('inline formatting', () => {
       { text: '째', italics: true },
       { text: '와' },
       { text: '둘째', bold: true },
+    ]);
+  });
+
+  it('leaves a letter unstyled between two bold phrases with different inner emphasis', () => {
+    const html = '<p><strong><em>x</em>b</strong>y<strong>a<em>z</em></strong></p>';
+    expect(runs(md(html))).toEqual([
+      { text: 'x', bold: true, italics: true },
+      { text: 'b', bold: true },
+      { text: 'y' },
+      { text: 'a', bold: true },
+      { text: 'z', bold: true, italics: true },
     ]);
   });
 

@@ -616,10 +616,6 @@ function matchEmphasis(text: string, at: number, sharedOpening = false): Emphasi
     let closing = 0;
     while (text[i + closing] === '*') closing++;
     const canClose = !/\s/.test(text[i - 1]);
-    // When probing a possible inner opener in ***a**b*c**d**, the next
-    // single star completes the shared opening triple. Stop before this
-    // probe can borrow the later bold run as its closer (and vice versa).
-    if (sharedOpening && canClose && width + closing === 3) return null;
     // Equal widths pair directly. A triple run can also close one span
     // and open its sibling (`**a***b*`). Otherwise prefer a nested span,
     // unless the guard marks the end of this one. Looking beyond that
@@ -627,6 +623,13 @@ function matchEmphasis(text: string, at: number, sharedOpening = false): Emphasi
     const boundary = canClose && text.startsWith(EMPHASIS_GUARD, i + closing);
     const closesHere = canClose && (closing === width || closing >= 3);
     const nested = closesHere || boundary ? null : matchEmphasis(text, i, width === 3 && canClose);
+    // In ***a**b*c**d**, the single star completes the opening triple.
+    // Prefer that split after a word, even when the gap between siblings
+    // could itself be styled. After punctuation a full inner pair can be
+    // real, as in ***a(**“b”*c*“d”**)e***.
+    if (sharedOpening && canClose && width + closing === 3) {
+      if (!nested || text[nested.end] === '*' || /[\p{L}\p{N}]/u.test(text[at - 1])) return null;
+    }
     if (!nested && canClose && closing >= width) {
       const body = text.slice(at + width, i);
       // A body of nothing but asterisks is not emphasis, it is an ASCII divider the
