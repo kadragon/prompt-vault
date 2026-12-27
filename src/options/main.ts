@@ -3,7 +3,7 @@
 // this file is just the storage/document wiring. The content script picks up saves live via
 // chrome.storage.onChanged (src/content/index.ts), so there is no explicit "apply".
 
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../settings/store';
+import { DEFAULT_SETTINGS, loadSettings, saveSetting } from '../settings/store';
 import { renderOptions } from './view';
 
 async function main(): Promise<void> {
@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   } catch {
     settings = DEFAULT_SETTINGS;
   }
-  renderOptions(document, app, settings, (next) => saveSettings(next));
+  renderOptions(document, app, settings, saveSetting);
 }
 
 void main();

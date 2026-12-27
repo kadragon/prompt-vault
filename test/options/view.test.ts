@@ -24,7 +24,7 @@ function mount(
   const saved: ToolbarSettings[] = [];
   renderOptions(doc, app, settings, (s) => {
     saved.push(s);
-    return saveResult();
+    return saveResult().then(() => s);
   });
 
   const box = (id: string): HTMLInputElement => doc.getElementById(id) as HTMLInputElement;
