@@ -580,7 +580,7 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
   // Runs past three carry no additional meaning here — redundantly nested identical
   // tags (`<strong>a<strong>b</strong></strong>` → `**a**b****`) serialize to
   // ambiguous Markdown that no reading recovers, so the extra delimiters stay text.
-  const width = Math.min(run, 3);
+  let width = Math.min(run, 3);
   const bodyStart = at + width;
   if (bodyStart >= text.length || /\s/.test(text[bodyStart])) return null;
 
@@ -619,12 +619,19 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
     let closing = 0;
     while (text[i + closing] === '*') closing++;
     if (closing >= width && !/\s/.test(text[i - 1])) {
-      const body = text.slice(bodyStart, i);
+      const body = text.slice(at + width, i);
       // A body of nothing but asterisks is not emphasis, it is an ASCII divider the
       // page showed (`**********`, which the escaper protects only at its first
       // character). Pairing there silently ate most of the line.
       if (!/[^*]/.test(body)) return null;
       return { body, end: i + width, marks: EMPHASIS_MARKS[width] };
+    }
+    // In ***first* rest** or ***first** rest*, only the inner span ends
+    // here. Leave its opener and closer in the body for the recursive render.
+    if (run === 3 && width === 3 && !/\s/.test(text[i - 1])) {
+      width -= closing;
+      i += closing;
+      continue;
     }
     const nested = matchEmphasis(text, i);
     i = nested ? nested.end : i + closing;

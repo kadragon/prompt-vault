@@ -188,6 +188,18 @@ describe('inline formatting', () => {
     ]);
   });
 
+  it.each([
+    ['<strong><em>first</em> rest</strong>', { bold: true }],
+    ['<em><strong>first</strong> rest</em>', { italics: true }],
+  ])('splits a shared opening run in %s when only the inner emphasis ends', (html, outer) => {
+    expect(runs(md(`<p>${html} and <em>next</em></p>`))).toEqual([
+      { text: 'first', bold: true, italics: true },
+      { text: ' rest', ...outer },
+      { text: ' and ' },
+      { text: 'next', italics: true },
+    ]);
+  });
+
   it('renders a ***both*** run as bold and italic, with no stray asterisk', () => {
     const markdown = md('<p><strong><em>x</em></strong></p>');
     expect(markdown).toBe('***x***');
