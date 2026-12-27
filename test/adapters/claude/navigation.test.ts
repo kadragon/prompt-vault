@@ -368,8 +368,8 @@ describe('Claude navigation openers', () => {
   });
 
   it.each([
-    [PROJECT_HOME_PATH, claudeAdapter.openProjectConversation!],
-    ['/chats', claudeAdapter.openRecentsConversation!],
+    [PROJECT_HOME_PATH, (url: string) => claudeAdapter.openProjectConversation!(url)],
+    ['/chats', (url: string) => claudeAdapter.openRecentsConversation!(url)],
   ] as const)('ignores an outgoing answer table while returning to %s', async (path, open) => {
     vi.useFakeTimers();
     const { doc, state, backs } = installProjectPage(

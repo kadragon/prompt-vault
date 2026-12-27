@@ -232,6 +232,7 @@ function makeRecentsPage({ total, runaway = false }: { total: number; runaway?: 
     },
     parentElement: null,
     ownerDocument: { defaultView: null },
+    closest: () => null,
     querySelector: (selector: string): Element | null => table.querySelectorAll(selector)[0] ?? null,
     querySelectorAll: (selector: string): Element[] => {
       if (selector === 'tbody > tr') return visibleIds().map(rowFor);
