@@ -541,7 +541,7 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
     throw new ExtractionError(ERR_GEMINI_OPEN_LINK_MISSING);
   }
 
-  const outgoing = renderedExchanges();
+  const outgoing = snapshotOutgoing();
   anchor.click();
   if (await waitForOpenedConversation(isTargetRoute, outgoing, pollMs, timeoutMs)) return;
   throw new ExtractionError(ERR_GEMINI_OPEN_TIMED_OUT);
@@ -558,7 +558,7 @@ async function openConversation(url: string, opts: OpenConversationOptions = {})
  */
 async function waitForOpenedConversation(
   isTargetRoute: (pathname: string) => boolean,
-  outgoing: ReturnType<typeof renderedExchanges>,
+  { exchanges: outgoing, streaming }: ReturnType<typeof snapshotOutgoing>,
   pollMs: number,
   timeoutMs: number,
 ): Promise<boolean> {
@@ -574,11 +574,12 @@ async function waitForOpenedConversation(
     // A partial teardown can stay still for several polls. Require new content and
     // wait for the old containers to leave, even if target rows already coexist.
     // A remounted exchange can finish streaming during the switch. Its ID
-    // survives even when both the text and the node change. A full same-ID
-    // replacement can still be recognized by changed text in a middle turn.
+    // survives even when both the text and the node change. When the old
+    // answer was streaming, require more than just a change in its text.
     const sameIds = current.length === outgoing.length && current.every(({ id }, i) => id === outgoing[i].id);
     const mixed = !sameIds && current.some(({ id, signature }) => id ? oldIds.has(id) : oldContent.has(signature));
-    if (mixed || current.every(({ signature }) => oldContent.has(signature)) ||
+    const samePrompts = streaming && sameIds && current.every(({ prompt }, i) => prompt === outgoing[i].prompt);
+    if (mixed || samePrompts || current.every(({ signature }) => oldContent.has(signature)) ||
         current.some(({ node, id }) => oldNodes.get(node) === id)) {
       previous = null;
       stable = 0;
@@ -592,10 +593,15 @@ async function waitForOpenedConversation(
   return false;
 }
 
+function snapshotOutgoing() {
+  return { exchanges: renderedExchanges(), streaming: isStreaming(document) };
+}
+
 /** Snapshot the exchange IDs and text before the router can mutate the nodes. */
 function renderedExchanges() {
   return Array.from(document.querySelectorAll(selectors.exchange), (node) => ({
     node, id: node.id, signature: JSON.stringify([node.id, node.textContent]),
+    prompt: node.querySelector(selectors.userQuery)?.textContent?.trim(),
   }));
 }
 
@@ -815,7 +821,7 @@ async function openProjectConversation(url: string, opts: OpenConversationOption
     throw new ExtractionError(ERR_GEMINI_NOTEBOOK_ROW_MISSING);
   }
 
-  const outgoing = renderedExchanges();
+  const outgoing = snapshotOutgoing();
   button.click();
   // The row exposes no chat ID. Once the click reveals one, a matching title
   // on a different route cannot establish that it is the selected member.
@@ -1186,11 +1192,12 @@ function readSnapshot(root: ParentNode, minExpected = 0): Message[] {
  * after, so an answer that *started* during the export cannot slip into the output half-written.
  */
 function assertNotStreaming(root: ParentNode): void {
-  for (const markdown of Array.from(root.querySelectorAll(selectors.assistantMarkdown))) {
-    if (markdown.getAttribute(selectors.streamingAttr) === 'true') {
-      throw new ExtractionError(ERR_GEMINI_STILL_GENERATING);
-    }
-  }
+  if (isStreaming(root)) throw new ExtractionError(ERR_GEMINI_STILL_GENERATING);
+}
+
+function isStreaming(root: ParentNode): boolean {
+  return Array.from(root.querySelectorAll(selectors.assistantMarkdown))
+    .some((markdown) => markdown.getAttribute(selectors.streamingAttr) === 'true');
 }
 
 /**

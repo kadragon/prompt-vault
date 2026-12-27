@@ -8,11 +8,9 @@ import manifest from '../../manifest.config';
 // The grant was dropped after a live experiment (see docs/live-dom-verification.md):
 // a *statically declared* content script injects on `content_scripts.matches`
 // alone, and `host_permissions` only adds cross-origin fetch/cookie access from
-// an extension context — which this extension has none of (no background service
-// worker, no network primitives, downloads via URL.createObjectURL). Re-adding it
-// turns this gate red on purpose: it is not a style rule, it is a decision that
-// must be re-measured, not reverted by habit.
-//
+// an extension context. The settings worker uses internal messages and storage.
+// Re-adding the grant requires a new measurement.
+
 // Asserted against manifest.config.ts, not dist/manifest.json: dist/ is a build
 // artifact and is not committed, so a dist-based gate would pass vacuously on a
 // clean checkout. @crxjs's defineManifest returns its argument unchanged, so the

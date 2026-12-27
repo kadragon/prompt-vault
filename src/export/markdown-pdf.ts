@@ -584,7 +584,7 @@ interface Emphasis {
  *
  * Whitespace inside an edge keeps prose like `2 * 3 * 4` literal.
  */
-function matchEmphasis(text: string, at: number): Emphasis | null {
+function matchEmphasis(text: string, at: number, sharedOpening = false): Emphasis | null {
   let run = 0;
   while (text[at + run] === '*') run++;
   // Runs past three carry no additional meaning here — redundantly nested identical
@@ -622,7 +622,14 @@ function matchEmphasis(text: string, at: number): Emphasis | null {
     // boundary can steal a closer from the next sibling.
     const boundary = canClose && text.startsWith(EMPHASIS_GUARD, i + closing);
     const closesHere = canClose && (closing === width || closing >= 3);
-    const nested = closesHere || boundary ? null : matchEmphasis(text, i);
+    const nested = closesHere || boundary ? null : matchEmphasis(text, i, width === 3 && canClose);
+    // In ***a**b*c**d**, the single star completes the opening triple.
+    // Prefer that split after a word, even when the gap between siblings
+    // could itself be styled. After punctuation a full inner pair can be
+    // real, as in ***a(**“b”*c*“d”**)e***.
+    if (sharedOpening && canClose && width + closing === 3) {
+      if (!nested || text[nested.end] === '*' || /[\p{L}\p{N}]/u.test(text[at - 1])) return null;
+    }
     if (!nested && canClose && closing >= width) {
       const body = text.slice(at + width, i);
       // A body of nothing but asterisks is not emphasis, it is an ASCII divider the

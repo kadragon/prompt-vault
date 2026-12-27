@@ -323,7 +323,23 @@ describe('geminiAdapter.openConversation', () => {
     }
   });
 
-  it('waits for a remounted outgoing answer that finished during navigation', async () => {
+  it('accepts a different settled answer to the same prompt on replacement nodes', async () => {
+    const view = (answer: string) =>
+      '<div class="conversation-container" id="c_1"><user-query>Repeat</user-query>' +
+      `<model-response><div class="markdown" aria-busy="false"><p>${answer}</p></div></model-response></div>`;
+    const { doc, state } = installLivePage(
+      `<body><infinite-scroller>${row(TARGET, 'Target')}</infinite-scroller>${view('A')}</body>`,
+      `/app/${OTHER}`,
+    );
+    doc.querySelector('a')!.addEventListener('click', () => {
+      setPathname(state, `/app/${TARGET}`);
+      doc.body.innerHTML = view('B');
+    });
+    await geminiAdapter.openConversation!(`https://gemini.google.com/app/${TARGET}`, { pollMs: 1, timeoutMs: 200 });
+    expect(doc.querySelector('model-response')!.textContent).toBe('B');
+  });
+
+  it.each([true, false])('waits for a remounted outgoing answer (target already present: %s)', async (mixed) => {
     vi.useFakeTimers();
     try {
       const outgoing = (text: string, busy: boolean) =>
@@ -335,7 +351,7 @@ describe('geminiAdapter.openConversation', () => {
       );
       doc.querySelector('a')!.addEventListener('click', () => {
         setPathname(state, `/app/${TARGET}`);
-        doc.body.innerHTML = outgoing('old answer completed', false) + exchange('target', 'c_new');
+        doc.body.innerHTML = outgoing('old answer completed', false) + (mixed ? exchange('target', 'c_new') : '');
         setTimeout(() => { doc.body.innerHTML = exchange('target', 'c_new'); }, 4200);
       });
 

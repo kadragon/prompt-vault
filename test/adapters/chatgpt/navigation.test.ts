@@ -218,6 +218,37 @@ describe('chatgptAdapter.openConversation (app-shell sidebar)', () => {
     ).rejects.toMatchObject({ name: 'ExtractionError', message: ERR_CHATGPT_OPEN_TIMED_OUT });
   });
 
+  it('accepts earlier shared turns that enter the window before a shared prefix', async () => {
+    const shared = unit('m9') + unit('m10');
+    const page = installLivePage('/c/conv-a', `${sidebar}<main>${shared}${unit('a1')}${unit('a2')}</main>`);
+    page.doc.querySelector('a')!.addEventListener('click', () => {
+      page.go('/c/conv-b', `<main>${unit('m7')}${unit('m8')}${shared}${unit('b1')}${unit('b2')}</main>`);
+    });
+    await chatgptAdapter.openConversation!('https://chatgpt.com/c/conv-b', { pollMs: 0, timeoutMs: 100 });
+    expect(location.pathname).toBe('/c/conv-b');
+  });
+
+  it('waits for the outgoing reply to leave after a new prompt appears', async () => {
+    vi.useFakeTimers();
+    try {
+      const shared = unit('first') + unit('reply');
+      const old = shared + unit('old') + unit('old-reply');
+      const mixed = shared + unit('new') + unit('old-reply');
+      const target = unit('start') + unit('answer') + unit('new') + unit('new-reply');
+      const page = installLivePage('/c/conv-a', `${sidebar}<main>${old}</main>`);
+      page.doc.querySelector('a')!.addEventListener('click', () => {
+        page.go('/c/conv-b', `<main>${mixed}</main>`);
+        setTimeout(() => page.go('/c/conv-b', `<main>${target}</main>`), 900);
+      });
+      const opened = chatgptAdapter.openConversation!('https://chatgpt.com/c/conv-b')
+        .then(() => page.doc.querySelector('main')!.innerHTML);
+      await vi.runAllTimersAsync();
+      expect(await opened).toBe(target);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('waits when the outgoing reply gains a tool step on the target route', async () => {
     vi.useFakeTimers();
     try {

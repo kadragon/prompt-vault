@@ -226,15 +226,13 @@ a separate question (recorded as a follow-up), not something this experiment set
 
 **Why the grant was redundant.** Under MV3 a *statically declared* content script injects on
 `matches` alone; `host_permissions` additionally grants cross-origin fetch/cookie access **from an
-extension context**. This extension has no such context: no background service worker, no
-`fetch`/`XHR`/`sendBeacon` anywhere in `src/` — verified by grep across the whole tree, and
-mechanically enforced over every JS/TS file in it by `test/privacy/no-external-network.test.ts`
-(`SCAN_DIRS: ['src']`; `src/options/index.html` sits outside *that* half's file-type filter and is
-covered by the HTML halves instead) — no `chrome.tabs`/`scripting`/`cookies`, downloads via
-`URL.createObjectURL` + `<a download>`, PDF font base64-embedded. (That last clause was true when
-this was measured; the faces have since moved to `web_accessible_resources` and are read at export
-time over a `chrome-extension://` URL — a same-package address, so the conclusion is unchanged.) `npm run build` is `vite build`
-only, so crxjs HMR — the one plausible build-time consumer — never applies to a shipped artifact.
+extension context**. At measurement time, there was no worker and the PDF fonts were
+embedded. The current settings service worker handles internal preference messages
+and writes to `chrome.storage.sync`. It needs no host access. PDF fonts now ship as
+`web_accessible_resources` and load from the same package over a `chrome-extension://`
+URL. Downloads still use `URL.createObjectURL` and `<a download>`. See
+`test/privacy/no-external-network.test.ts` for the checks on scripts and HTML.
+The shipped build uses `vite build`, so crxjs HMR never applies to it.
 
 The one non-obvious dependency, checked because it is the part that *could* have broken: crxjs
 emits the content script as a small loader that dynamically imports the real bundle over a
@@ -2494,7 +2492,15 @@ render measured exactly one page; here it is 31 against a page size of 20, so th
 only from a settled batch the walk watched arrive. This asymmetry between the two providers is the
 kind that survives only if it is written down.
 
-**The SPA route flips before the exchange DOM swaps**, so a route match plus rendered exchanges is
+**Current navigation behavior (2026-12-27, synthetic tests only).** The original
+guard described below has since changed. Sidebar and Notebook navigation wait for
+a changed, stable exchange fingerprint on the target route. Replacing nodes alone
+does not qualify. When the outgoing answer was streaming and all ordered IDs
+match, a prompt must change because the old answer can finish on new nodes. An
+unchanged view can time out even for a distinct chat. See
+`test/adapters/gemini/navigation.test.ts` for the cases exercised locally.
+
+**Historical behavior (2026-08-20).** **The SPA route flips before the exchange DOM swaps**, so a route match plus rendered exchanges is
 NOT evidence that the target opened. `openConversation` therefore accepts an unchanged message
 signature only once the rendered `div.conversation-container` nodes are different OBJECTS from the
 ones captured before the click — a browser guarantee about node replacement, which is why it needs

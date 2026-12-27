@@ -391,12 +391,11 @@ async function clickAndWaitForConversation(
   while (Date.now() < deadline) {
     await delay(pollMs);
     if (!onTargetRoute()) continue;
-    const current = renderedMessageIds();
-    // Virtualization can drop outgoing turns, changing both the count and the first
-    // ID. Wait for evidence of a new message before extracting under the target URL.
-    // A tool step can append a new final ID to the outgoing answer. Require
-    // a whole message unit whose IDs are independent of the previous view.
-    if (current.some((ids) => ids.length > 0 && ids.every((id) => !outgoing.has(id)))) return;
+    // The visible window can grow at the top of a shared history, and a
+    // new prompt can arrive before the outgoing reply disappears. Check
+    // the last unit, including any tool IDs retained by a growing answer.
+    const last = renderedMessageIds().at(-1);
+    if (last?.length && last.every((id) => !outgoing.has(id))) return;
   }
   throw new ExtractionError(timeoutMessage);
 }
