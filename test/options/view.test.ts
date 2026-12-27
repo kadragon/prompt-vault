@@ -102,6 +102,40 @@ describe('renderOptions', () => {
     expect(note()).toBe('Saved.');
   });
 
+  it('clears a previous confirmation until the next save finishes', async () => {
+    const { box, note, fireChange } = mount();
+    fireChange(box('bulk'), false);
+    await flush();
+    expect(note()).toBe('Saved.');
+    fireChange(box('share'), false);
+    expect(note()).toBe('');
+    await flush();
+    expect(note()).toBe('Saved.');
+  });
+
+  it('keeps a newer validation message when the preceding save resolves', async () => {
+    const { box, note, fireChange } = mount({
+      ...DEFAULT_SETTINGS, formats: { md: true, pdf: true, json: false, html: false },
+    });
+    fireChange(box('format-pdf'), false);
+    fireChange(box('format-md'), false);
+    await flush();
+    expect(note()).toBe('At least one export format must stay enabled.');
+  });
+
+  it('restores the last saved checkboxes when a later pending change fails', async () => {
+    let attempt = 0;
+    const { box, note, fireChange } = mount(DEFAULT_SETTINGS, () =>
+      ++attempt === 1 ? Promise.resolve() : Promise.reject(new Error('quota')),
+    );
+    fireChange(box('bulk'), false);
+    fireChange(box('share'), false);
+    await flush();
+    expect(note()).toBe('Could not save. Please try again.');
+    expect(box('bulk').checked).toBe(false);
+    expect(box('share').checked).toBe(true);
+  });
+
   it('shows a fail-loud note (not "Saved.") when the save rejects', async () => {
     const { box, note, fireChange } = mount(DEFAULT_SETTINGS, () => Promise.reject(new Error('quota')));
     fireChange(box('format-pdf'), false);

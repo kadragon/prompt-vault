@@ -83,27 +83,35 @@ export function renderOptions(
   };
 
   const formatBoxes = new Map<ExportFormat, HTMLInputElement>();
+  let confirmed = settings;
   let pending = 0;
+  const finishSave = (): void => {
+    // Writes settle in lock order. Keep newer clicks visible until the queue drains,
+    // then restore the last confirmed values even if the final write failed.
+    if (--pending > 0) return;
+    current = { ...confirmed, formats: { ...confirmed.formats } };
+    formatBoxes.forEach((box, key) => { box.checked = current.formats[key]; });
+    bulkBox.checked = current.bulk;
+    shareBox.checked = current.share;
+    // A newer validation warning or a failed write takes precedence over success.
+    if (!note.textContent) showNote(OPTIONS_SAVED_NOTE, false);
+  };
+
   const persist = (key: ToolbarSetting): void => {
     const next = { ...current, formats: { ...current.formats } };
+    showNote('', false);
     pending++;
     void save(next, key).then(
       (stored) => {
-        // An earlier write must not revert a newer click while it waits for the lock.
-        if (--pending > 0) return;
-        current = stored;
-        formatBoxes.forEach((box, format) => { box.checked = stored.formats[format]; });
-        bulkBox.checked = stored.bulk;
-        shareBox.checked = stored.share;
+        confirmed = stored;
         if (key !== 'bulk' && key !== 'share' && stored.formats[key] !== next.formats[key]) {
           showNote(OPTIONS_MIN_FORMAT_NOTE, true);
-        } else {
-          showNote(OPTIONS_SAVED_NOTE, false);
         }
+        finishSave();
       },
       () => {
-        pending--;
         showNote(OPTIONS_SAVE_FAILED_NOTE, true);
+        finishSave();
       },
     );
   };
