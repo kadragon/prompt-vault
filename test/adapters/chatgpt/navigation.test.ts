@@ -218,6 +218,25 @@ describe('chatgptAdapter.openConversation (app-shell sidebar)', () => {
     ).rejects.toMatchObject({ name: 'ExtractionError', message: ERR_CHATGPT_OPEN_TIMED_OUT });
   });
 
+  it('waits when the outgoing reply gains a tool step on the target route', async () => {
+    vi.useFakeTimers();
+    try {
+      const page = installLivePage('/c/conv-a', `${sidebar}<main>${unit('u1')}${unit('step1')}</main>`);
+      page.doc.querySelector('a')!.addEventListener('click', () => {
+        location.pathname = '/c/conv-b';
+        page.doc.querySelector('main')!.lastElementChild!.setAttribute('data-chatgpt-search-message-ids', 'step1 final');
+        setTimeout(() => page.go('/c/conv-b', `<main>${unit('u2')}${unit('b1')}</main>`), 900);
+      });
+
+      const opened = chatgptAdapter.openConversation!('https://chatgpt.com/c/conv-b')
+        .then(() => page.doc.querySelector('main')!.innerHTML);
+      await vi.runAllTimersAsync();
+      expect(await opened).toBe(unit('u2') + unit('b1'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('accepts a new reply after a shared prompt when the message count stays the same', async () => {
     const page = installLivePage('/c/conv-a', `${sidebar}<main>${unit('shared')}${unit('a1')}</main>`);
     page.doc.querySelector('a')!.addEventListener('click', () => {
