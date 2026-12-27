@@ -267,7 +267,8 @@ function serializeTableCell(cell: Element): string {
 
 function serializeCodeBlock(pre: Element): string {
   const code = pre.querySelector('code');
-  const body = (code?.textContent ?? pre.textContent ?? '').replace(/\n+$/, '');
+  // The closing fence supplies one newline. Earlier blank lines belong to the code.
+  const body = (code?.textContent ?? pre.textContent ?? '').replace(/\n$/, '');
   const lang = codeLanguage(pre);
   // Use a fence long enough to not collide with backticks inside the code. Reduce
   // rather than spread: a huge code block can contain tens of thousands of backtick

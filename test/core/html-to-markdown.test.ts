@@ -82,6 +82,13 @@ describe('htmlToMarkdown', () => {
     expect(md(html)).toBe('before\n\nafter\n\n```python\n' + code + '\n```');
   });
 
+  it('retains trailing blank lines inside a fence without adding another line break', () => {
+    const fence = '```';
+    const block = (body: string) => md(`<pre><code class="language-text">${body}</code></pre>`);
+    expect(block('alpha\n\n\n')).toBe(`${fence}text\nalpha\n\n\n${fence}`);
+    expect(block('alpha\n')).toBe(block('alpha'));
+  });
+
   it('keeps every quoted break and collapses unquoted breaks in list items', () => {
     const list = '<ul><li>one<br><br><br>two</li></ul>';
     expect(md(list)).toBe('- one\n\n  two');
