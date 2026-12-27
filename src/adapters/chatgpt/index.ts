@@ -396,7 +396,11 @@ async function clickAndWaitForConversation(
     // ID. Wait for evidence of a new message before extracting under the target URL.
     // A tool step can append a new final ID to the outgoing answer. Require
     // a whole message unit whose IDs are independent of the previous view.
-    if (current.some((ids) => ids.length > 0 && ids.every((id) => !outgoing.has(id)))) return;
+    // Branches may share a prefix. Once the new branch starts, an old
+    // reply anywhere after it means the router is still replacing turns.
+    const isNew = (ids: string[]) => ids.length > 0 && ids.every((id) => !outgoing.has(id));
+    const firstNew = current.findIndex(isNew);
+    if (firstNew >= 0 && current.slice(firstNew + 1).every(isNew)) return;
   }
   throw new ExtractionError(timeoutMessage);
 }
