@@ -55,6 +55,11 @@ describe('htmlToMarkdown', () => {
       .toBe('Use \\<div> `<pre>`\n\n---');
   });
 
+  it('keeps a line of equals signs after a break from becoming a Setext heading', () => {
+    expect(md('<p>before<br>===<br>after</p>')).toBe('before\n\\===\nafter');
+    expect(md('<p>before<br>=== after<br><code>===</code></p>')).toBe('before\n=== after\n`===`');
+  });
+
   it('renders headings by level', () => {
     expect(md('<h2>Title</h2>')).toBe('## Title');
   });

@@ -133,6 +133,9 @@ export function escapeMarkdownText(
     // pass now begins with `\`, so these regexes cannot double-escape it.
     // Three or more tildes can open a fence even without adjacent text.
     out = out.replace(/^(\s*)([#>\-*+]|~{3})/, '$1\\$2');
+    // A Setext underline can also follow a <br> inside a rendered paragraph.
+    // A leading dash was already escaped as a list marker above.
+    if (/^[ \t]*=+[ \t]*$/.test(out)) out = out.replace('=', '\\=');
     // Three or more underscores alone form a thematic break, even with gaps.
     if (/^[ \t]*(?:_[ \t]*){3,}$/.test(out)) out = out.replace('_', '\\_');
     // Ordered-list marker: digits + `.`/`)` only form a list when followed by a
@@ -161,20 +164,10 @@ export function escapeMarkdownBlock(text: string): string {
     .join('\n');
 }
 
-// Two block constructs only a whole line can form, so `escapeMarkdownText` — which
-// escapes leading markers but sees each text node, not each line — does not cover
-// them. They become reachable the moment literal page text is routed through here.
-const SETEXT_UNDERLINE = /^[ \t]*(=+|-+)[ \t]*$/;
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 
 function escapeBlockLine(line: string): string {
-  // A line of only `=` under a line of text is a setext H1, and one of only `-` a
-  // setext H2. The `-` form already comes back escaped as a bullet marker; `=` has no
-  // inline meaning at all, so escaping the first character is what makes the run
-  // literal.
-  const escaped = SETEXT_UNDERLINE.test(line) && line.trimStart().startsWith('=')
-    ? line.replace('=', '\\=')
-    : escapeMarkdownText(line, true);
+  const escaped = escapeMarkdownText(line, true);
   // Four leading columns open an indented code block, which would swallow the line's
   // own escaping and print it as code. A tab advances to the next multiple of four, so
   // up to three spaces followed by one reaches the same column as four spaces do. The
