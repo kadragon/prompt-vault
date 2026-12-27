@@ -226,15 +226,13 @@ a separate question (recorded as a follow-up), not something this experiment set
 
 **Why the grant was redundant.** Under MV3 a *statically declared* content script injects on
 `matches` alone; `host_permissions` additionally grants cross-origin fetch/cookie access **from an
-extension context**. This extension has no such context: no background service worker, no
-`fetch`/`XHR`/`sendBeacon` anywhere in `src/` — verified by grep across the whole tree, and
-mechanically enforced over every JS/TS file in it by `test/privacy/no-external-network.test.ts`
-(`SCAN_DIRS: ['src']`; `src/options/index.html` sits outside *that* half's file-type filter and is
-covered by the HTML halves instead) — no `chrome.tabs`/`scripting`/`cookies`, downloads via
-`URL.createObjectURL` + `<a download>`, PDF font base64-embedded. (That last clause was true when
-this was measured; the faces have since moved to `web_accessible_resources` and are read at export
-time over a `chrome-extension://` URL — a same-package address, so the conclusion is unchanged.) `npm run build` is `vite build`
-only, so crxjs HMR — the one plausible build-time consumer — never applies to a shipped artifact.
+extension context**. At measurement time, there was no worker and the PDF fonts were
+embedded. The current settings service worker handles internal preference messages
+and writes to `chrome.storage.sync`. It needs no host access. PDF fonts now ship as
+`web_accessible_resources` and load from the same package over a `chrome-extension://`
+URL. Downloads still use `URL.createObjectURL` and `<a download>`. See
+`test/privacy/no-external-network.test.ts` for the checks on scripts and HTML.
+The shipped build uses `vite build`, so crxjs HMR never applies to it.
 
 The one non-obvious dependency, checked because it is the part that *could* have broken: crxjs
 emits the content script as a small loader that dynamically imports the real bundle over a
