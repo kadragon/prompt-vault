@@ -2495,8 +2495,8 @@ kind that survives only if it is written down.
 **Current navigation behavior (2026-12-27, synthetic tests only).** The original
 guard described below has since changed. Sidebar and Notebook navigation wait for
 a changed, stable exchange fingerprint on the target route. Replacing nodes alone
-does not qualify. When all ordered IDs match, at least one prompt must change,
-since a remounted outgoing answer can finish streaming during navigation. An
+does not qualify. When the outgoing answer was streaming and all ordered IDs
+match, a prompt must change because the old answer can finish on new nodes. An
 unchanged view can time out even for a distinct chat. See
 `test/adapters/gemini/navigation.test.ts` for the cases exercised locally.
 
