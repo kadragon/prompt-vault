@@ -445,7 +445,7 @@ interface InlineResult {
 // Single left-to-right scan. Delimiters are tested in the order the grammar nests
 // them — escape, code, image, link, strong, em — and anything that fails to pair is
 // consumed as literal text, which is what the source page showed.
-function renderRuns(text: string, marks: Marks): InlineResult {
+function renderRuns(text: string, marks: Marks, inEmphasis = false): InlineResult {
   const runs: Content[] = [];
   let buf = '';
   let styled = false;
@@ -510,10 +510,13 @@ function renderRuns(text: string, marks: Marks): InlineResult {
 
     // Only a comment beside a delimiter is a guard. Escapes and code consume
     // literal comments before this scan reaches their opening angle bracket.
+    // At the end of an emphasis body that delimiter is the closer, cut off with the span.
     if (
       ch === '<' &&
       text.startsWith(EMPHASIS_GUARD, i) &&
-      (text[i - 1] === '*' || text[i + EMPHASIS_GUARD.length] === '*')
+      (text[i - 1] === '*' ||
+        text[i + EMPHASIS_GUARD.length] === '*' ||
+        (inEmphasis && i + EMPHASIS_GUARD.length === text.length))
     ) {
       changed = true;
       i += EMPHASIS_GUARD.length;
@@ -524,7 +527,7 @@ function renderRuns(text: string, marks: Marks): InlineResult {
       const emphasis = matchEmphasis(text, i);
       if (emphasis) {
         flush();
-        runs.push(...renderRuns(emphasis.body, { ...marks, ...emphasis.marks }).runs);
+        runs.push(...renderRuns(emphasis.body, { ...marks, ...emphasis.marks }, true).runs);
         styled = true;
         i = emphasis.end;
         continue;
@@ -622,13 +625,14 @@ function matchEmphasis(text: string, at: number, sharedOpening = false): Emphasi
     // boundary can steal a closer from the next sibling.
     const boundary = canClose && text.startsWith(EMPHASIS_GUARD, i + closing);
     const closesHere = canClose && (closing === width || closing >= 3);
-    const nested = closesHere || boundary ? null : matchEmphasis(text, i, width === 3 && canClose);
+    const nested = closesHere || boundary ? null : matchEmphasis(text, i, run === 3 && width === 3 && canClose);
     // In ***a**b*c**d**, the single star completes the opening triple.
     // Prefer that split after a word, even when the gap between siblings
-    // could itself be styled. After punctuation a full inner pair can be
-    // real, as in ***a(**“b”*c*“d”**)e***.
+    // could itself be styled. After any other character too, or the triple
+    // reaches a later sibling (`***“A”*(a)**/**b*“B”***`). Only after opening
+    // punctuation is a full inner pair real, as in ***a(**“b”*c*“d”**)e***.
     if (sharedOpening && canClose && width + closing === 3) {
-      if (!nested || text[nested.end] === '*' || /[\p{L}\p{N}]/u.test(text[at - 1])) return null;
+      if (!nested || text[nested.end] === '*' || !/[\p{Ps}\p{Pi}]/u.test(text[at - 1])) return null;
     }
     if (!nested && canClose && closing >= width) {
       const body = text.slice(at + width, i);

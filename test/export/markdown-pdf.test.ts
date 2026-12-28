@@ -244,6 +244,24 @@ describe('inline formatting', () => {
     })));
   });
 
+  it.each([
+    ['strong', 'em', { bold: true }],
+    ['em', 'strong', { italics: true }],
+  ])('ends a shared opening after punctuation before a guarded %s sibling', (outer, inner, marks) => {
+    const html = `<p><${outer}><${inner}>“A”</${inner}>(a)</${outer}>/<${outer}>b<${inner}>“B”</${inner}></${outer}></p>`;
+    const markdown = md(html);
+    expect(markdown).toContain('b<!-- -->*');
+    for (const source of [markdown, markdown.replaceAll('<!-- -->', '')]) {
+      expect(runs(source)).toEqual([
+        { text: '“A”', bold: true, italics: true },
+        { text: '(a)', ...marks },
+        { text: '/' },
+        { text: 'b', ...marks },
+        { text: '“B”', bold: true, italics: true },
+      ]);
+    }
+  });
+
   it('ends shared-opening italics before plain text and a later bold span', () => {
     const html = '<p><em><strong>첫</strong>째</em>와<strong>둘째</strong></p>';
     expect(runs(md(html))).toEqual([
@@ -908,6 +926,16 @@ describe('emphasis guards', () => {
   it('finds the guard past a literal backtick that touches a code span', () => {
     const page = '<p>백틱`<code>x</code>는 <strong>“단어”</strong>를 <code>y</code></p>';
     expect(allText(render(md(page)))).toBe('백틱`x는 “단어”를 y');
+  });
+
+  it('hides a guard that ends the body of an emphasis span', () => {
+    const page = '<p><strong><em>(</em>“x”</strong>“y<strong><em>(a)</em><em>/</em></strong></p>';
+    expect(allText(render(md(page)))).toBe('(“x”“y(a)/');
+  });
+
+  it('keeps an empty comment the page showed at the end of bold text', () => {
+    expect(allText(render(md('<p><strong>x &lt;!-- --&gt;</strong></p>')))).toBe('x <!-- -->');
+    expect(allText(render(md('<p><strong>x <code>&lt;!-- --&gt;</code></strong></p>')))).toBe('x <!-- -->');
   });
 
   it('keeps star-adjacent comments inside code literal', () => {
