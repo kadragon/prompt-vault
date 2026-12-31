@@ -5,8 +5,7 @@
 
 ## Environment
 
-- Node `^20.19 || ^22.13 || >=24`, npm. (This is the ESLint 10 engines floor — the strictest of
-  the dev deps; note the 22.x line needs **22.13**, not 22.12. Developed on Node 26.)
+- Use Node 24 and npm to match CI. ESLint 10 requires Node `^20.19 || ^22.13 || >=24`.
   PDF table generation (`node scripts/gen-pdf-charmap.mjs`) and the font drift test use
   Unicode 17.0.0. The pinned `regenerate-unicode-properties` assignment set excludes later
   additions. The shared rule supplies U+A7F1 → S for Node builds with Unicode 16.
@@ -21,7 +20,7 @@
 
 | Task | Command |
 |------|---------|
-| Install deps | `npm install` |
+| Install dependencies from `package-lock.json` | `npm ci` |
 | Build extension | `npm run build` → outputs to `dist/` (Load unpacked this dir) |
 | Lint | `npm run lint` (ESLint flat config + typescript-eslint) |
 | Type-check | `npm run typecheck` (`tsc --noEmit`) |

@@ -103,6 +103,10 @@ describe('i18n message-key safety', () => {
     },
   );
 
+  it('includes the affected character count in the Korean PDF warning', () => {
+    expect(catalogs.get('ko')!.pdfMissingGlyphsMessage.message).toContain('$count$');
+  });
+
   // A catalog that copies the English message verbatim ships an untranslated string to a
   // user whose listing promised their language. Labels that are the same in every language
   // (format names, file extensions) are the legitimate exception.
