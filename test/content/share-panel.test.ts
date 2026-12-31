@@ -247,17 +247,27 @@ describe('openSharePanel', () => {
     const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button, input, [tabindex="0"]'));
     const first = controls[0];
     const last = controls.at(-1)!;
+    const tab = (shiftKey = false) => {
+      const keydown = event(doc, 'KeyboardEvent', 'keydown', { key: 'Tab', shiftKey, cancelable: true });
+      doc.dispatchEvent(keydown);
+      return keydown.defaultPrevented;
+    };
 
     last.focus();
-    doc.dispatchEvent(event(doc, 'KeyboardEvent', 'keydown', { key: 'Tab' }));
+    expect(tab()).toBe(true);
     expect(doc.activeElement).toBe(first);
 
-    doc.dispatchEvent(event(doc, 'KeyboardEvent', 'keydown', { key: 'Tab', shiftKey: true }));
+    expect(tab(true)).toBe(true);
     expect(doc.activeElement).toBe(last);
+
+    // Native traversal must stay enabled when the next control is inside the dialog.
+    expect(tab(true)).toBe(false);
+    first.focus();
+    expect(tab()).toBe(false);
 
     // Focus that escaped to the host page is pulled back in.
     (doc.getElementById('host') as HTMLElement).focus();
-    doc.dispatchEvent(event(doc, 'KeyboardEvent', 'keydown', { key: 'Tab' }));
+    expect(tab()).toBe(true);
     expect(doc.activeElement).toBe(first);
   });
 
