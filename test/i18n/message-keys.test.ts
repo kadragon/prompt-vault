@@ -25,7 +25,7 @@ const REFERENCE_LOCALE = 'en';
 interface MessageEntry {
   message: string;
   description?: string;
-  placeholders?: Record<string, unknown>;
+  placeholders?: Record<string, { content: string }>;
 }
 
 function loadCatalog(path: string): Record<string, MessageEntry> {
@@ -54,14 +54,17 @@ function extractManifestKeys(source: string): string[] {
   return [...new Set([...source.matchAll(/__MSG_(\w+)__/g)].map((match) => match[1]))];
 }
 
-function placeholderKeys(entry: MessageEntry | undefined): string[] {
-  return Object.keys(entry?.placeholders ?? {}).sort();
+function substitutions(entry: MessageEntry) {
+  // Translators can reorder tokens in the message, but each name must still
+  // refer to the same argument supplied by strings.ts.
+  return Object.fromEntries(
+    Object.entries(entry.placeholders ?? {}).map(([name, { content }]) => [name, content]),
+  );
 }
 
 const manifestKeys = extractManifestKeys(readFileSync(MANIFEST_PATH, 'utf8'));
-const referencedKeys = [
-  ...new Set([...extractReferencedKeys(readFileSync(STRINGS_PATH, 'utf8')), ...manifestKeys]),
-];
+const uiKeys = extractReferencedKeys(readFileSync(STRINGS_PATH, 'utf8'));
+const referencedKeys = [...new Set([...uiKeys, ...manifestKeys])];
 const locales = readdirSync(LOCALES_DIR, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name)
@@ -76,7 +79,7 @@ const localeKeyPairs = locales.flatMap((locale) =>
 
 describe('i18n message-key safety', () => {
   it('finds referenced keys in src/strings.ts (guard against a broken scan)', () => {
-    expect(referencedKeys.length).toBeGreaterThan(0);
+    expect(uiKeys.length).toBeGreaterThan(0);
   });
 
   it('finds the manifest __MSG_ keys (guard against a broken scan)', () => {
@@ -84,19 +87,19 @@ describe('i18n message-key safety', () => {
   });
 
   it('discovers the shipped locale catalogs, including the default_locale', () => {
-    expect(locales).toContain(REFERENCE_LOCALE);
-    expect(locales.length).toBeGreaterThan(1);
+    expect(locales).toEqual(expect.arrayContaining([REFERENCE_LOCALE, 'ja', 'ko', 'zh_CN', 'zh_TW']));
   });
 
   it.each(localeKeyPairs)('%s catalog defines key "%s"', (locale, key) => {
     expect(catalogs.get(locale), `missing "${key}" in ${locale}/messages.json`).toHaveProperty(key);
+    expect(catalogs.get(locale)![key].message).toMatch(/\S/);
   });
 
   // `en` is the reference, so comparing it against itself could never fail.
   it.each(localeKeyPairs.filter(([locale]) => locale !== REFERENCE_LOCALE))(
-    '%s key "%s" matches the en placeholder set',
+    '%s key "%s" matches the en placeholder names and arguments',
     (locale, key) => {
-      expect(placeholderKeys(catalogs.get(locale)![key])).toEqual(placeholderKeys(reference[key]));
+      expect(substitutions(catalogs.get(locale)![key])).toEqual(substitutions(reference[key]));
     },
   );
 
