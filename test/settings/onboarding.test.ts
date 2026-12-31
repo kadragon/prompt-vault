@@ -107,6 +107,11 @@ describe('isCoachMarkDismissed', () => {
     await expect(isCoachMarkDismissed()).resolves.toBe(false);
   });
 
+  it('treats the stored string "true" as not dismissed', async () => {
+    installStorageMock({ [STORAGE_KEY]: 'true' });
+    await expect(isCoachMarkDismissed()).resolves.toBe(false);
+  });
+
   it('is true once the flag is stored', async () => {
     installStorageMock({ [STORAGE_KEY]: true });
     await expect(isCoachMarkDismissed()).resolves.toBe(true);
