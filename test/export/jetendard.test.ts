@@ -58,7 +58,8 @@ describe('loadJetendardVfs', () => {
     const requested: string[] = [];
     vi.stubGlobal('fetch', (url: string) => {
       requested.push(url);
-      return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer) });
+      const bytes = url.endsWith('Jetendard-Bold.ttf') ? [4, 5, 6] : [1, 2, 3];
+      return Promise.resolve(new Response(new Uint8Array(bytes)));
     });
 
     const vfs = await loadJetendardVfs();
@@ -71,6 +72,7 @@ describe('loadJetendardVfs', () => {
     ]);
     expect(Object.keys(vfs).sort()).toEqual([JETENDARD_BOLD_VFS_KEY, JETENDARD_VFS_KEY].sort());
     expect(vfs[JETENDARD_VFS_KEY]).toBe(Buffer.from([1, 2, 3]).toString('base64'));
+    expect(vfs[JETENDARD_BOLD_VFS_KEY]).toBe(Buffer.from([4, 5, 6]).toString('base64'));
   });
 
   it('fails loud on a non-OK response', async () => {
@@ -100,7 +102,8 @@ describe('loadCjkVfs', () => {
     const requested: string[] = [];
     vi.stubGlobal('fetch', (url: string) => {
       requested.push(url);
-      return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new Uint8Array([4, 5]).buffer) });
+      const bytes = url.endsWith('PromptVaultCJK-Bold.otf') ? [6, 7] : [4, 5];
+      return Promise.resolve(new Response(new Uint8Array(bytes)));
     });
 
     const vfs = await loadCjkVfs();
@@ -110,6 +113,8 @@ describe('loadCjkVfs', () => {
       'chrome-extension://test-id/fonts/PromptVaultCJK-Regular.otf',
     ]);
     expect(Object.keys(vfs).sort()).toEqual([CJK_BOLD_VFS_KEY, CJK_VFS_KEY].sort());
+    expect(vfs[CJK_VFS_KEY]).toBe(Buffer.from([4, 5]).toString('base64'));
+    expect(vfs[CJK_BOLD_VFS_KEY]).toBe(Buffer.from([6, 7]).toString('base64'));
   });
 
   it('fails loud on a non-OK response', async () => {
