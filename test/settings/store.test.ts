@@ -139,6 +139,12 @@ describe('storage key stability', () => {
     subscribeSettings((s) => received.push(s));
     listener!({ toolbarSettings: { newValue: stored } }, 'sync');
     expect(received).toEqual([stored]);
+
+    // An older installation can sync a value without the Share toggle.
+    // Going through saveSettings here would fill in the missing field first.
+    const legacy = { formats: { ...stored.formats, pdf: false }, bulk: false };
+    listener!({ toolbarSettings: { newValue: legacy } }, 'sync');
+    expect(received).toEqual([stored, { ...legacy, share: true }]);
   });
 });
 
