@@ -72,12 +72,16 @@ describe('least-privilege manifest', () => {
 
   it('reaches its hosts through content_scripts.matches', () => {
     // With host_permissions gone, `matches` is the ONLY thing granting host access.
-    // If it were ever emptied the extension would silently stop mounting anywhere,
-    // so assert it is populated and https-scoped rather than merely present.
+    // A missing host also disappears from the font matches because both use HOSTS.
+    // Each SPA needs injection before the user navigates to a conversation.
     const scripts = declared.content_scripts as Array<{ matches?: string[] }> | undefined;
     expect(scripts).toHaveLength(1);
     const matches = scripts?.[0]?.matches ?? [];
-    expect(matches.length).toBeGreaterThan(0);
+    expect(matches).toEqual(expect.arrayContaining([
+      'https://chatgpt.com/*',
+      'https://claude.ai/*',
+      'https://gemini.google.com/*',
+    ]));
     for (const pattern of matches) {
       expect(pattern).toMatch(/^https:\/\//);
       // Never the bare-scheme wildcard `https://*/*`, the <all_urls> equivalent
