@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.15.3 (2027-01-02)
+
+- Save selected conversations in one JSON file, with skipped conversations listed in selection order.
+- Improved handling of navigation during exports and incomplete answers in long Claude conversations.
+- Fixed cases where PDF exports lost emphasis or code formatting and toolbar settings could be overwritten.
+- Bundled the MIT license and third-party notices with the extension.
+
 ## 1.15.2 (2026-12-19)
 
 - PDF exports now use a bundled Noto Sans CJK subset for Japanese kana and common kanji and hanzi. CJK PDFs retain symbols the font can render.
