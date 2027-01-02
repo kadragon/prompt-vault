@@ -37,19 +37,12 @@ or allow humans to read it.
 
 ## What the extension stores
 
-- **Your toolbar preferences only.** Which export icons you choose to show are saved with
-  Chrome's `storage.sync` API so the setting follows your Chrome profile. This contains no
-  conversation content — only your on/off UI choices. Note that
-  `storage.sync` is Chrome's own sync mechanism: if you are signed into Chrome with Sync
-  enabled, Chrome (not this extension) propagates this preference across your devices via
-  your Google account. The extension asks Chrome to remember the setting.
-
-- **A one-time setup flag.** The first time the extension runs on a supported page it shows a
-  one-off tip explaining how to pin its toolbar icon. Dismissing the tip saves a single
-  true/false flag with Chrome's `storage.local` API so the tip never returns. `storage.local`
-  stays on this computer — unlike `storage.sync` it does not travel through Chrome Sync. It
-  records only that the tip was dismissed; no conversation content, and nothing about which
-  pages you visited.
+- **Toolbar preferences.** Chrome's `storage.sync` holds only on/off choices for the
+  export buttons. Chrome can sync these settings across your devices through your
+  Google account if you enable Chrome Sync.
+- **Pinning tip.** When the toolbar appears, the extension can show a tip about pinning
+  its icon. Dismissing the tip asks Chrome to save a true/false flag in `storage.local`
+  on this device. The flag contains no page or conversation information.
 
 ## Permissions and limits
 
