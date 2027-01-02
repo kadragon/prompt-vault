@@ -1,33 +1,30 @@
 # Privacy Policy — Prompt Vault (AI Chat Backup)
 
-_Last updated: 2026-09-05_
+_Last updated: 2027-01-02_
 
 Prompt Vault is a browser extension that backs up your AI chat conversations to local
 files (Markdown, PDF, JSON, HTML). This policy explains what the extension does and does
 not do with your data.
 
-## Summary
-
-**Prompt Vault does not collect your conversations, and never transmits them off your
-device.** All conversation processing happens locally, inside your browser. The extension
-makes no network requests of its own to any server. The only data it stores is your
-toolbar-icon preferences, which Chrome may synchronize across your own devices if you have
-Chrome Sync enabled (see below) — no conversation content is ever synced or sent anywhere.
-
 ## What the extension accesses
 
-- **The conversation(s) you ask it to export.** When you click a single-export button, the
-  extension reads the currently open conversation from the page's DOM. If you use the
-  optional bulk-export action, it reads the set of conversations you select — from the
-  sidebar, from a project's conversation list, or, on Claude, from the full history page at
-  `claude.ai/recents` — opening each in turn to read it. In every case the extension reads a
-  conversation only in response to your action, and only to convert it into a file for you.
+Prompt Vault processes conversations in your browser. It does not upload conversation
+content or exported files to the developer, an analytics service or any other server.
 
-## What the extension does with it
+- On supported sites, a content script checks the page and its layout to place the export
+  controls. For a single export it reads the open conversation from the page.
+- For bulk export it reads conversation titles and links to build a picker. Sources include
+  the sidebar, ChatGPT and Claude projects, Gemini notebooks and Claude's history page.
+  It opens selected conversations in the current tab. Opening conversations or scrolling
+  to load more messages or list entries can cause the site to request data from its servers
+  as it would during normal browsing.
+- The sharing tool displays possible email addresses and phone numbers and lets you
+  preview a masked Markdown copy. Your choices and additional terms stay in memory
+  while the dialog is open. Detection can miss sensitive information. Check the file
+  before sharing it.
 
-- Converts the conversation into a file (Markdown / PDF / JSON / HTML) entirely within the
-  browser and hands it to your browser's normal download mechanism, so the file is saved
-  to your computer. The extension does not upload it anywhere.
+The extension creates Markdown, PDF, JSON or HTML files locally and uses the browser's
+download mechanism. PDF fonts load from the installed package via chrome-extension:// URLs.
 
 ## Chrome Web Store Limited Use
 
@@ -45,8 +42,7 @@ or allow humans to read it.
   conversation content — only your on/off UI choices. Note that
   `storage.sync` is Chrome's own sync mechanism: if you are signed into Chrome with Sync
   enabled, Chrome (not this extension) propagates this preference across your devices via
-  your Google account. The extension itself makes no network requests; it only asks Chrome
-  to remember the setting.
+  your Google account. The extension asks Chrome to remember the setting.
 
 - **A one-time setup flag.** The first time the extension runs on a supported page it shows a
   one-off tip explaining how to pin its toolbar icon. Dismissing the tip saves a single
@@ -55,46 +51,23 @@ or allow humans to read it.
   records only that the tip was dismissed; no conversation content, and nothing about which
   pages you visited.
 
-Nothing else is persisted.
+## Permissions and limits
 
-## What the extension does NOT do
-
-- It does **not** send your conversation content, or any file it produces, to any server,
-  analytics service, or third party. The extension makes no network requests of its own.
-  (The only data that may leave your device is your toolbar-icon preference, and only via
-  Chrome Sync as described above — never any conversation content.)
-  For completeness: the PDF exporter does read its font files out of the extension's own
-  package, over a `chrome-extension://` address, the first time you export a PDF (and its
-  Japanese/Chinese font files the first time a PDF needs those characters). That address
-  is the installed extension on your own computer — it is not a server, nothing is sent, and
-  no request ever leaves your device.
-- It does **not** track your browsing, build a profile, or use cookies or advertising
-  identifiers.
-- It does **not** sell or share your data with anyone.
-
-## Permissions and why they are needed
-
-- **`storage`** — to remember your toolbar icon preferences and whether the one-time setup
-  tip has been dismissed (see above). No conversation data is stored.
-- **Host access to `chatgpt.com`, `claude.ai`, and `gemini.google.com`** — so the
-  export buttons can appear on, and read the conversation from, ChatGPT, Claude and Gemini
-  conversation pages. The extension runs on no other sites. The Gemini grant is scoped to the
-  `gemini.google.com` subdomain only — it gives no access to Search, Gmail, or any other Google
-  service. Three separate things limit this access. The extension makes no request to any server —
-  the only address it ever reads from is its own package (see the PDF font note above), and an
-  automated check in the source tree fails the build on anything else. It requests no
-  `host_permissions`, so it holds no cross-origin
-  fetch or cookie access to these sites from a background context; its only reach is the script
-  running inside a page you already have open. And its settings page ships a Content Security Policy
-  that permits images, fonts, media, styles and scripts only from inside the extension package,
-  allows network connections only back to the extension itself, and forbids frames and form
-  submissions outright.
+- `storage` is the only requested API permission. The settings service worker handles
+  toolbar updates. Neither storage area holds conversation content.
+- Static content scripts match all HTTPS paths on `chatgpt.com`, `claude.ai` and
+  `gemini.google.com` so they can handle navigation within each site. The manifest
+  requests no separate `host_permissions`, cookies, tabs or downloads permissions.
+  Pages on these hosts can access designated extension resources such as the PDF fonts,
+  which can reveal that the extension is installed.
+- The extension page policy restricts network connections to the extension itself.
+  The extension uses no analytics or advertising identifiers and does not sell your data.
 
 ## Data retention and deletion
 
-The extension retains nothing on any server (there is no server). The only stored data is
-your local toolbar preference, which you can clear at any time by removing the extension
-from Chrome. Exported files live on your own computer and are entirely under your control.
+Remove the extension to clear its local settings and tip flag from this installation.
+Chrome manages synced preferences. Uninstalling does not delete downloaded files.
+Delete those separately, including any copies in folders you synchronize or back up.
 
 ## Changes to this policy
 
